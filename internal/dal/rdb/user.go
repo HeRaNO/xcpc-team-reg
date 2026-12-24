@@ -11,139 +11,77 @@ import (
 	"gorm.io/gorm"
 )
 
-func CreateNewUser(ctx context.Context, usr *UserRegInfo) berrors.Berror {
-	trans := db.Begin()
-	if trans.Error != nil {
-		hlog.Errorf("CreateNewUser(): begin trans failed, err: %+v", trans.Error)
-		return errDB
+func CreateNewUser(ctx context.Context, req *UserRegInfo) berrors.Berror {
+	user := model.User{
+		Name:       req.Name,
+		Email:      req.Email,
+		School:     req.School,
+		StuID:      req.StuID,
+		IsUESTCStu: req.IsUESTCStu,
+		Tshirt:     req.Tshirt,
 	}
-
-	info := model.User{
-		Name:       usr.Name,
-		Email:      usr.Email,
-		School:     usr.School,
-		StuID:      usr.StuID,
-		IsUESTCStu: usr.IsUESTCStu,
-		Tshirt:     usr.Tshirt,
-	}
-	err := trans.WithContext(ctx).Model(&model.User{}).Table(tableUserInfo).Create(&info).Error
-	if err != nil {
-		hlog.Errorf("CreateNewUser(): create trans failed, err: %+v", err)
-		trans.WithContext(ctx).Rollback()
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return errDuplicatedUser
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table(tableUserInfo).Create(&user).Error; err != nil {
+			return err
 		}
-		return errDB
+		auth := model.Auth{UserID: user.UserID, Email: user.Email, Pwd: req.PasswordHash}
+		return tx.Table(tableAuthInfo).Create(&auth).Error
+	})
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return errDuplicatedUser
 	}
-
-	uid := info.UserID
-
-	authInfo := &model.Auth{
-		UserID: uid,
-		Email:  usr.Email,
-		Pwd:    usr.PwdToken,
-	}
-	err = trans.WithContext(ctx).Model(&model.Auth{}).Table(tableAuthInfo).Create(authInfo).Error
 	if err != nil {
-		hlog.Errorf("CreateNewUser(): create auth trans failed, err: %+v", err)
-		trans.WithContext(ctx).Rollback()
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return errDuplicatedUser
-		}
-		return errDB
+		return databaseError("create user", err)
 	}
 
-	if err := trans.Commit().Error; nil != err {
-		hlog.Errorf("CreateNewUser(): transaction failed, err: %+v", err)
-		return errDB
-	}
-
-	if err := syncEmailUserIDCache(ctx, uid, &usr.Email); err != nil {
-		hlog.Errorf("CreateNewUser(): sync email cache failed after commit, uid: %d, email: %s, err: %+v", uid, usr.Email, err)
-	}
-
+	// Only publish a committed user. A cache miss falls back to PostgreSQL.
+	cacheUserID(ctx, user.UserID, user.Email)
 	return nil
 }
 
-func GetUserIDByEmail(ctx context.Context, email *string) (int64, berrors.Berror) {
-	uid, err := redis.GetUserIDByEmail(ctx, email)
-	if err == nil && uid != 0 {
+func GetUserIDByEmail(ctx context.Context, email string) (int64, berrors.Berror) {
+	if uid, err := redis.GetUserIDByEmail(ctx, email); err == nil && uid != 0 {
 		return uid, nil
 	}
+
+	var user model.User
+	err := db.WithContext(ctx).Table(tableUserInfo).
+		Select("user_id").Where("email = ?", email).Take(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
 	if err != nil {
-		hlog.Errorf("GetUserIDByEmail(): cache lookup failed, fallback to db, email: %s, err: %+v", *email, err)
+		return 0, databaseError("look up user ID", err)
 	}
-
-	usr := model.User{}
-	dbErr := db.WithContext(ctx).
-		Model(&model.User{}).
-		Table(tableUserInfo).
-		Select("user_id", "email").
-		Where("email = ?", *email).
-		Take(&usr).Error
-	if dbErr != nil {
-		if errors.Is(dbErr, gorm.ErrRecordNotFound) {
-			return 0, nil
-		}
-		hlog.Errorf("GetUserIDByEmail(): db lookup failed, email: %s, err: %+v", *email, dbErr)
-		return 0, errDB
-	}
-
-	if err := syncEmailUserIDCache(ctx, usr.UserID, email); err != nil {
-		hlog.Errorf("GetUserIDByEmail(): sync email cache failed, uid: %d, email: %s, err: %+v", usr.UserID, *email, err)
-	}
-
-	return usr.UserID, nil
+	cacheUserID(ctx, user.UserID, email)
+	return user.UserID, nil
 }
 
-func syncEmailUserIDCache(ctx context.Context, uid int64, email *string) berrors.Berror {
-	return redis.SetEmailUserID(ctx, uid, email)
+func cacheUserID(ctx context.Context, uid int64, email string) {
+	if err := redis.SetEmailUserID(ctx, uid, email); err != nil {
+		hlog.Warnf("cannot cache user ID %d: %v", uid, err)
+	}
 }
 
 func GetUserInfoByID(ctx context.Context, uid int64) (*model.UserInfo, berrors.Berror) {
-	rec := make([]model.User, 0)
-	result := db.WithContext(ctx).Model(&model.User{}).Table(tableUserInfo).Where("user_id = ?", uid).Find(&rec)
-
-	if result.Error != nil {
-		hlog.Errorf("GetUserInfoByID(): query failed, err: %+v", result.Error)
-		return nil, errDB
-	}
-	if result.RowsAffected == 0 {
-		hlog.Infof("GetUserInfoByID(): no user record, uid: %d", uid)
+	var user model.UserInfo
+	err := db.WithContext(ctx).Table(tableUserInfo).Where("user_id = ?", uid).Take(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errNoUserRecord
 	}
-
-	usrinfo := &model.UserInfo{
-		Name:       rec[0].Name,
-		School:     rec[0].School,
-		StuID:      rec[0].StuID,
-		BelongTeam: rec[0].BelongTeam,
-		Tshirt:     rec[0].Tshirt,
-		IsUESTCStu: rec[0].IsUESTCStu,
+	if err != nil {
+		return nil, databaseError("get user profile", err)
 	}
-
-	return usrinfo, nil
+	return &user, nil
 }
 
-func ModifyUserInfoByID(ctx context.Context, uid int64, usrinfo *model.UserInfoModifyReq) berrors.Berror {
-	result := db.WithContext(ctx).Model(&model.UserInfoModifyReq{}).Table(tableUserInfo).Where("user_id = ?", uid).Updates(usrinfo)
-
-	if result.Error != nil {
-		hlog.Errorf("ModifyUserInfoByID(): update failed, err: %+v", result.Error)
-		return errDB
-	}
-	if result.RowsAffected == 0 {
-		hlog.Infof("ModifyUserInfoByID(): no record affected, uid: %d, info: %+v", uid, usrinfo)
-	}
-
-	return nil
+func ModifyUserInfoByID(ctx context.Context, uid int64, info *model.UserInfoModifyReq) berrors.Berror {
+	err := db.WithContext(ctx).Table(tableUserInfo).Where("user_id = ?", uid).Updates(info).Error
+	return databaseError("update user profile", err)
 }
 
 func GetAllUsersInTeam() ([]model.User, error) {
-	usrs := make([]model.User, 0)
-	result := db.Model(&model.User{}).Table(tableUserInfo).Where("belong_team <> ?", 0).Find(&usrs)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	return usrs, nil
+	var users []model.User
+	err := db.Table(tableUserInfo).Where("belong_team <> 0").Order("user_id").Find(&users).Error
+	return users, err
 }

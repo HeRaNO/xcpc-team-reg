@@ -34,5 +34,4 @@ var (
 	errInvalidType       = berrors.New(berrors.ErrWrongInfo, "invalid action")
 	errAlreadyRegistered = berrors.New(berrors.ErrWrongInfo, "email has already been registered")
 	errNoRegisterRecord  = berrors.New(berrors.ErrWrongInfo, "email hasn't been registered")
-	errInvalidToken      = berrors.New(berrors.ErrWrongInfo, "invalid token")
 )

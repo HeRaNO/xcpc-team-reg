@@ -74,7 +74,7 @@ func SendEmailWithToken(ctx context.Context, email, emailType *string) berrors.B
 	if _, ok := emailActionMap[*emailType]; !ok {
 		return errInvalidType
 	}
-	uid, err := rdb.GetUserIDByEmail(ctx, email)
+	uid, err := rdb.GetUserIDByEmail(ctx, *email)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func SendEmailWithToken(ctx context.Context, email, emailType *string) berrors.B
 	}
 
 	id := uuid.New().String()
-	if err := redis.ReserveEmailRequest(ctx, email, id, token, *emailType, emailSendGapTime, emailTokenExpireTime); err != nil {
+	if err := redis.ReserveEmailRequest(ctx, *email, id, token, *emailType, emailSendGapTime, emailTokenExpireTime); err != nil {
 		return err
 	}
 	subject := emailSubjectMap[*emailType]
@@ -109,7 +109,7 @@ func SendEmailWithToken(ctx context.Context, email, emailType *string) berrors.B
 			smtpErr.ErrorCode() >= 400 && smtpErr.ErrorCode() < 600 {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
-			if cacheErr := redis.CancelEmailRequest(cleanup, email, id); cacheErr != nil {
+			if cacheErr := redis.CancelEmailRequest(cleanup, *email, id); cacheErr != nil {
 				return cacheErr
 			}
 		}

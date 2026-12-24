@@ -14,88 +14,75 @@ import (
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/hertz-contrib/sessions"
 )
 
-func validateAuthInfo(ctx context.Context, uid int64, eMail, pwdToken *string) berrors.Berror {
+// Registration, login and password reset share the same input contract.
+// A zero user ID means the address is available for registration.
+func lookupAccount(ctx context.Context, stuID, address *string, password string) (string, int64, berrors.Berror) {
+	mailbox, err := resolveEmail(stuID, address)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := validatePassword(password); err != nil {
+		return "", 0, err
+	}
+	uid, err := rdb.GetUserIDByEmail(ctx, mailbox)
+	return mailbox, uid, err
+}
+
+func authenticate(ctx context.Context, req *model.UserLoginReq) (int64, berrors.Berror) {
+	mailbox, uid, err := lookupAccount(ctx, req.StuID, req.Email, req.PwdToken)
+	if err != nil {
+		return 0, err
+	}
+	if uid == 0 {
+		return 0, errNoUserRec
+	}
 	info, err := rdb.GetAuthInfo(ctx, uid)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if info.Email != *eMail {
-		hlog.Errorf("validateAuthInfo(): user_id in redis is different from it in rdb, uid: %d", uid)
-		return errDataInconsistent
+	if info.Email != mailbox {
+		hlog.Errorf("user ID %d does not match the cached account", uid)
+		return 0, errDataInconsistent
 	}
-	if !utils.ValidatePassword(&info.Pwd, pwdToken) {
-		return errWrongPasswd
+	if !utils.ValidatePassword(&info.Pwd, &req.PwdToken) {
+		return 0, errWrongPasswd
 	}
-	return nil
+	return uid, nil
 }
 
 func Login(ctx context.Context, c *app.RequestContext) {
-	req := model.UserLoginReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("Login(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
+	var req model.UserLoginReq
+	if !bindRequest(c, &req) {
 		return
 	}
-
-	eMail, err := resolveEmail(req.StuID, req.Email)
+	uid, err := authenticate(ctx, &req)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	if err := validatePassword(req.PwdToken); err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-
-	uid, err := rdb.GetUserIDByEmail(ctx, &eMail)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	if uid == 0 {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoUserRec))
-		return
-	}
-
-	err = validateAuthInfo(ctx, uid, &eMail, &req.PwdToken)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
 
 	sid := uuid.New().String()
-	err = redis.SetSession(ctx, &sid, uid, internal.LoginExpireTime*time.Second)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+	if err := redis.SetSession(ctx, sid, uid, internal.LoginExpireTime*time.Second); err != nil {
+		fail(c, err)
 		return
 	}
 	session := sessions.Default(c)
 	session.Set(internal.SessionName, sid)
-	erro = session.Save()
-	if erro != nil {
-		hlog.Errorf("Login(): save session failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
-		return
-	}
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	saveSession(c, session)
 }
 
 func Logout(ctx context.Context, c *app.RequestContext) {
 	session := sessions.Default(c)
 	sid, ok := session.Get(internal.SessionName).(string)
 	if !ok {
-		hlog.Errorf("Logout(): no id in session")
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidCookies))
+		fail(c, errInvalidCookies)
 		return
 	}
-	err := redis.DelSession(ctx, &sid)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+	if err := redis.DelSession(ctx, sid); err != nil {
+		fail(c, err)
 		return
 	}
 	session.Options(sessions.Options{
@@ -105,10 +92,14 @@ func Logout(ctx context.Context, c *app.RequestContext) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+	saveSession(c, session)
+}
+
+func saveSession(c *app.RequestContext, session sessions.Session) {
 	if err := session.Save(); err != nil {
-		hlog.Errorf("Logout(): save session failed, err: %+v", err)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
+		hlog.Errorf("save session: %v", err)
+		fail(c, errInternal)
 		return
 	}
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	respond(c, "ok", nil)
 }

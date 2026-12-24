@@ -3,46 +3,40 @@ package redis
 import (
 	"context"
 	"errors"
-	"strconv"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/redis/go-redis/v9"
 )
 
-func GetUserIDByEmail(ctx context.Context, email *string) (int64, berrors.Berror) {
-	key := makeEmailUserIDKey(email)
-	ret, err := redisClient.Get(ctx, key).Result()
+// Both session and email lookups use zero for a missing user ID.
+func getUserID(ctx context.Context, key string) (int64, berrors.Berror) {
+	uid, err := redisClient.Get(ctx, key).Int64()
 	if errors.Is(err, redis.Nil) {
-		hlog.Infof("GetUserIDByEmail(): key is nil, email: %s", *email)
 		return 0, nil
-	} else if err != nil {
-		hlog.Errorf("GetUserIDByEmail(): redis query error, err: %+v", err)
-		return 0, errRedis
 	}
-	uid, err := strconv.ParseInt(ret, 10, 64)
 	if err != nil {
-		hlog.Errorf("GetUserIDByEmail(): parse uid failed, err: %+v", err)
+		hlog.Errorf("get cached user ID: %v", err)
 		return 0, errRedis
 	}
 	return uid, nil
 }
 
-func SetEmailUserID(ctx context.Context, uid int64, email *string) berrors.Berror {
-	key := makeEmailUserIDKey(email)
-	err := redisClient.Set(ctx, key, uid, 0).Err()
-	if err != nil {
-		hlog.Errorf("SetEmailUserID(): redis set error, err %+v", err)
+func GetUserIDByEmail(ctx context.Context, email string) (int64, berrors.Berror) {
+	return getUserID(ctx, makeEmailUserIDKey(email))
+}
+
+func SetEmailUserID(ctx context.Context, uid int64, email string) berrors.Berror {
+	if err := redisClient.Set(ctx, makeEmailUserIDKey(email), uid, 0).Err(); err != nil {
+		hlog.Errorf("cache user ID: %v", err)
 		return errRedis
 	}
 	return nil
 }
 
-func DelEmailUserID(ctx context.Context, email *string) berrors.Berror {
-	key := makeEmailUserIDKey(email)
-	err := redisClient.Del(ctx, key).Err()
-	if err != nil {
-		hlog.Errorf("DelEmailUserID(): redis del error, err: %+v", err)
+func DelEmailUserID(ctx context.Context, email string) berrors.Berror {
+	if err := redisClient.Del(ctx, makeEmailUserIDKey(email)).Err(); err != nil {
+		hlog.Errorf("delete cached user ID: %v", err)
 		return errRedis
 	}
 	return nil

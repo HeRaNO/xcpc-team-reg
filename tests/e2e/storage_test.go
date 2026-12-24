@@ -25,7 +25,7 @@ func (s *suite) storage() {
 	s.yes("DAL01", "AddAuthInfo", "新增认证记录并同步缓存", rdb.AddAuthInfo(ctx, rec) == nil && s.key("UID:"+addr) == "90001")
 	err := rdb.AddAuthInfo(ctx, rec)
 	s.yes("DAL02", "AddAuthInfo", "重复写入返回业务错误", err != nil && err.Code() == "1002")
-	s.yes("DAL03", "DelEmailUserID", "删除临时 UID 映射", cache.DelEmailUserID(ctx, &addr) == nil && s.key("UID:"+addr) == "")
+	s.yes("DAL03", "DelEmailUserID", "删除临时 UID 映射", cache.DelEmailUserID(ctx, addr) == nil && s.key("UID:"+addr) == "")
 	err = rdb.CreateNewUser(ctx, &rdb.UserRegInfo{Name: "回滚测试", Email: addr, Tshirt: "L", School: 1})
 	s.yes("DAL04", "CreateNewUser", "认证表唯一冲突时用户表回滚且不回填 UID", err != nil && err.Code() == "1002" && s.scalar("select count(*)::text from t_user where email=$1", addr) == "0" && s.key("UID:"+addr) == "")
 	s.sql("delete from t_auth where user_id=90001")
@@ -73,7 +73,7 @@ func (s *suite) storage() {
 	_, _, createErr := rdb.CreateNewTeam(cancelled, free, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
 	joinErr := rdb.UserJoinTeam(cancelled, free, tid)
 	_, getTeamErr := rdb.GetTeamInfoByTeamID(cancelled, tid)
-	_, lookupErr := rdb.GetUserIDByEmail(cancelled, &addr)
+	_, lookupErr := rdb.GetUserIDByEmail(cancelled, addr)
 	_, authErr := rdb.GetAuthInfo(cancelled, member)
 	_, inviteErr := rdb.GetTeamInviteTokenByTeamID(cancelled, tid)
 	for i, tc := range []struct {
@@ -103,36 +103,39 @@ func (s *suite) storage() {
 func (s *suite) cacheErrors() {
 	ctx := s.t.Context()
 	addr := "cancel@example.invalid"
-	_, err := cache.GetEmailToken(ctx, &addr)
-	s.yes("CACHE01", "GetEmailToken", "无验证码记录视为未申请", err == nil)
+	err := cache.ConsumeEmailToken(ctx, addr, "one", "register")
+	s.yes("CACHE01", "ConsumeEmailToken", "无验证码记录视为未申请", err != nil && err.Msg() == "invalid action")
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	_, tokenErr := cache.GetEmailToken(cancelled, &addr)
-	_, actionErr := cache.GetEmailAction(cancelled, &addr)
 	s.yes("CACHE06", "ReserveEmailRequest", "同一邮箱只有首个申请成功且验证码未被覆盖",
-		cache.ReserveEmailRequest(ctx, &addr, "first", "one", "register", time.Minute, time.Hour) == nil &&
-			cache.ReserveEmailRequest(ctx, &addr, "second", "two", "reset", time.Minute, time.Hour) != nil &&
+		cache.ReserveEmailRequest(ctx, addr, "first", "one", "register", time.Minute, time.Hour) == nil &&
+			cache.ReserveEmailRequest(ctx, addr, "second", "two", "reset", time.Minute, time.Hour) != nil &&
 			s.key("EMAILTOKEN:"+addr) == "one" && s.key("EMAILACTION:"+addr) == "register", "B16")
 	s.expire("EMAILREQ:" + addr)
 	s.yes("CACHE07", "CancelEmailRequest", "旧请求迟到的拒收不会清除新申请",
-		cache.ReserveEmailRequest(ctx, &addr, "second", "two", "reset", time.Minute, time.Hour) == nil &&
-			cache.CancelEmailRequest(ctx, &addr, "first") == nil && s.key("EMAILREQ:"+addr) == "second" &&
+		cache.ReserveEmailRequest(ctx, addr, "second", "two", "reset", time.Minute, time.Hour) == nil &&
+			cache.CancelEmailRequest(ctx, addr, "first") == nil && s.key("EMAILREQ:"+addr) == "second" &&
 			s.key("EMAILTOKEN:"+addr) == "two" && s.key("EMAILACTION:"+addr) == "reset", "B03")
-	if err := cache.CancelEmailRequest(ctx, &addr, "second"); err != nil {
+	err = cache.ConsumeEmailToken(ctx, addr, "two", "register")
+	s.yes("CACHE02", "ConsumeEmailToken", "错误动作不会消费验证码", err != nil && err.Msg() == "invalid action")
+	err = cache.ConsumeEmailToken(ctx, addr, "one", "reset")
+	s.yes("CACHE03", "ConsumeEmailToken", "旧验证码不能消费新申请", err != nil && err.Msg() == "invalid token")
+	err = cache.ConsumeEmailToken(cancelled, addr, "two", "reset")
+	s.yes("CACHE08", "ConsumeEmailToken", "取消消费操作时报告缓存错误", err != nil && err.Code() == "1000")
+	s.yes("CACHE09", "ConsumeEmailToken", "失败和取消均保留原验证码与动作",
+		s.key("EMAILTOKEN:"+addr) == "two" && s.key("EMAILACTION:"+addr) == "reset")
+
+	if err := cache.CancelEmailRequest(ctx, addr, "second"); err != nil {
 		s.t.Fatal("failed to clean up test email request")
 	}
 	for _, tc := range []struct {
 		id, target string
 		err        berrors.Berror
 	}{
-		{"CACHE02", "GetEmailToken", tokenErr},
-		{"CACHE03", "GetEmailAction", actionErr},
-		{"CACHE04", "ReserveEmailRequest", cache.ReserveEmailRequest(cancelled, &addr, "other", "test", "reset", time.Minute, time.Hour)},
-		{"CACHE05", "CancelEmailRequest", cache.CancelEmailRequest(cancelled, &addr, "other")},
-		{"CACHE08", "DelEmailToken", cache.DelEmailToken(cancelled, &addr)},
-		{"CACHE09", "DelEmailAction", cache.DelEmailAction(cancelled, &addr)},
-		{"CACHE10", "SetEmailUserID", cache.SetEmailUserID(cancelled, 90001, &addr)},
-		{"CACHE11", "DelEmailUserID", cache.DelEmailUserID(cancelled, &addr)},
+		{"CACHE04", "ReserveEmailRequest", cache.ReserveEmailRequest(cancelled, addr, "other", "test", "reset", time.Minute, time.Hour)},
+		{"CACHE05", "CancelEmailRequest", cache.CancelEmailRequest(cancelled, addr, "other")},
+		{"CACHE10", "SetEmailUserID", cache.SetEmailUserID(cancelled, 90001, addr)},
+		{"CACHE11", "DelEmailUserID", cache.DelEmailUserID(cancelled, addr)},
 	} {
 		s.yes(tc.id, tc.target, "取消 Redis 操作返回缓存错误", tc.err != nil && tc.err.Code() == "1000")
 	}

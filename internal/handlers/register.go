@@ -4,143 +4,95 @@ import (
 	"context"
 	"strings"
 
+	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
-	"github.com/HeRaNO/xcpc-team-reg/internal/email"
+	"github.com/HeRaNO/xcpc-team-reg/internal/dal/redis"
 	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 )
 
 func Register(ctx context.Context, c *app.RequestContext) {
-	req := model.UserRegisterReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("Register(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
+	var req model.UserRegisterReq
+	if !bindRequest(c, &req) {
 		return
 	}
-
+	req.Name = strings.TrimSpace(req.Name)
 	if !contest.IsValidTshirtSize(&req.Tshirt) {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidTshirtSiz))
+		fail(c, errInvalidTshirtSiz)
 		return
 	}
 	if !contest.IsValidSchool(req.School) {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidSchoolID))
+		fail(c, errInvalidSchoolID)
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if err := validateUserName(name); err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-
-	eMail, err := resolveEmail(req.StuID, req.Email)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	if err := validatePassword(req.PwdToken); err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+	if err := validateUserName(req.Name); err != nil {
+		fail(c, err)
 		return
 	}
 
-	uid, err := rdb.GetUserIDByEmail(ctx, &eMail)
+	mailbox, uid, err := lookupAccount(ctx, req.StuID, req.Email, req.PwdToken)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
 	if uid != 0 {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errAlreadyRegistered))
+		fail(c, errAlreadyRegistered)
 		return
 	}
-
-	err = email.ValidateEmailToken(ctx, &eMail, &req.EmailToken, &req.Action)
+	hash, err := verifiedPasswordHash(ctx, mailbox, req.EmailToken, req.Action, req.PwdToken)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
 
-	pwdHashed, erro := utils.HashPassword(&req.PwdToken)
-	if erro != nil {
-		hlog.Errorf("Register(): hash password failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
-		return
+	user := rdb.UserRegInfo{
+		Name:         req.Name,
+		School:       req.School,
+		Email:        mailbox,
+		Tshirt:       req.Tshirt,
+		PasswordHash: *hash,
 	}
-
-	stuID := ""
-	isUestcStu := 0
 	if req.StuID != nil {
-		stuID = *req.StuID
-		isUestcStu = 1
+		user.StuID = *req.StuID
+		user.IsUESTCStu = 1
 	}
-	regReq := rdb.UserRegInfo{
-		Name:       name,
-		School:     req.School,
-		Email:      eMail,
-		StuID:      stuID,
-		Tshirt:     req.Tshirt,
-		PwdToken:   *pwdHashed,
-		IsUESTCStu: isUestcStu,
-	}
-
-	if err := rdb.CreateNewUser(ctx, &regReq); err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	respond(c, "ok", rdb.CreateNewUser(ctx, &user))
 }
 
 func ForgotPwd(ctx context.Context, c *app.RequestContext) {
-	req := model.UserResetPwdReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("ForgotPwd(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
+	var req model.UserResetPwdReq
+	if !bindRequest(c, &req) {
 		return
 	}
-
-	eMail, err := resolveEmail(req.StuID, req.Email)
+	mailbox, uid, err := lookupAccount(ctx, req.StuID, req.Email, req.PwdToken)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	if err := validatePassword(req.PwdToken); err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-
-	uid, err := rdb.GetUserIDByEmail(ctx, &eMail)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
 	if uid == 0 {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoUserRec))
+		fail(c, errNoUserRec)
 		return
 	}
-
-	err = email.ValidateEmailToken(ctx, &eMail, &req.EmailToken, &req.Action)
+	hash, err := verifiedPasswordHash(ctx, mailbox, req.EmailToken, req.Action, req.PwdToken)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
+	respond(c, "ok", rdb.ResetUserPwd(ctx, uid, hash))
+}
 
-	pwdHashed, erro := utils.HashPassword(&req.PwdToken)
-	if erro != nil {
-		hlog.Errorf("ForgotPwd(): hash password failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
-		return
+// All correctable input errors must be handled before consuming the code.
+func verifiedPasswordHash(ctx context.Context, mailbox, token, action, password string) (*string, berrors.Berror) {
+	if err := redis.ConsumeEmailToken(ctx, mailbox, token, action); err != nil {
+		return nil, err
 	}
-
-	err = rdb.ResetUserPwd(ctx, uid, pwdHashed)
+	hash, err := utils.HashPassword(&password)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
+		hlog.Errorf("hash password: %v", err)
+		return nil, errInternal
 	}
-
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	return hash, nil
 }

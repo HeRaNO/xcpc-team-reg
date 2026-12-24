@@ -22,16 +22,16 @@ func Authenticator() app.HandlerFunc {
 		}
 		sessionID, ok := v.(string)
 		if !ok {
-			hlog.CtxErrorf(ctx, "session cannot convert to string: %+v", v)
+			hlog.CtxErrorf(ctx, "unexpected session value type %T", v)
 			c.AbortWithStatusJSON(consts.StatusOK, utils.ErrorResp(errInternal))
 			return
 		}
-		uid, err := redis.GetSession(ctx, &sessionID)
+		uid, err := redis.GetSession(ctx, sessionID)
 		if err != nil || uid == 0 {
 			c.AbortWithStatusJSON(consts.StatusOK, utils.ErrorResp(errInternal))
 			return
 		}
-		c.Set("uid", uid)
+		c.Set(internal.UserIDKey, uid)
 		c.Next(ctx)
 	}
 }

@@ -4,32 +4,19 @@ import (
 	"context"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/email"
-	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 )
 
 func SendValidationEmail(ctx context.Context, c *app.RequestContext) {
-	req := model.EmailVerificationReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("SendValidationEmail(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
+	var req model.EmailVerificationReq
+	if !bindRequest(c, &req) {
 		return
 	}
-
-	eMail, err := resolveEmail(req.StuID, req.Email)
+	mailbox, err := resolveEmail(req.StuID, req.Email)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
-
-	err = email.SendEmailWithToken(ctx, &eMail, &req.Type)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	respond(c, "ok", email.SendEmailWithToken(ctx, &mailbox, &req.Type))
 }
