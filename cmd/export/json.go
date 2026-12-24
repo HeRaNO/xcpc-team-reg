@@ -12,14 +12,14 @@ import (
 	"github.com/bytedance/sonic"
 )
 
-type Organizations struct {
+type organization struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	FormalName string `json:"formal_name"`
 	Country    string `json:"country"`
 }
 
-type Teams struct {
+type teamRecord struct {
 	ID           string   `json:"id"`
 	GroupIDs     []string `json:"group_ids"`
 	Name         string   `json:"name"`
@@ -28,7 +28,7 @@ type Teams struct {
 	Organization string   `json:"organization_id"`
 }
 
-type Accounts struct {
+type accountRecord struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -37,61 +37,46 @@ type Accounts struct {
 }
 
 func makeMembers(info []model.UserInfo) string {
-	names := make([]string, 0)
+	names := make([]string, 0, len(info))
 	for _, member := range info {
 		names = append(names, member.Name)
 	}
 	return strings.Join(names, ", ")
 }
 
-func convertToJSON(info []FullTeamInfo) error {
-	orgs := make([]Organizations, 0)
-	teams := make([]Teams, 0)
-	accounts := make([]Accounts, 0)
+func convertToJSON(info []exportTeam) error {
+	orgs := make([]organization, 0)
+	teams := make([]teamRecord, 0, len(info))
+	accounts := make([]accountRecord, 0, len(info))
 	var buf bytes.Buffer
 	tsv := csv.NewWriter(&buf)
 	tsv.Comma = '\t'
 
-	orgCnt := 1
-	orgMap := make(map[string]string, 0)
-
+	orgIDs := make(map[string]string)
 	var validator contest.TeamAccountValidator
-	for _, team := range info {
+	for i, team := range info {
 		if err := validator.Add(team.TeamID, team.TeamAccount, team.TeamPassword); err != nil {
 			return err
 		}
-		_, ok := orgMap[team.TeamAffiliation]
+		// Order organizations by their first team, just like their IDs.
+		name := team.TeamAffiliation
+		orgID, ok := orgIDs[name]
 		if !ok {
-			orgMap[team.TeamAffiliation] = fmt.Sprintf("org_%d", orgCnt)
-			orgCnt++
+			orgID = fmt.Sprintf("org_%d", len(orgs)+1)
+			orgIDs[name] = orgID
+			orgs = append(orgs, organization{
+				ID: orgID, Name: name, FormalName: name, Country: "CHN",
+			})
 		}
-	}
-
-	for orgName, orgID := range orgMap {
-		orgs = append(orgs, Organizations{
-			ID:         orgID,
-			Name:       orgName,
-			FormalName: orgName,
-			Country:    "CHN",
-		})
-	}
-
-	for i, team := range info {
-		groupID := "participants"
-		if !team.IsParticipant {
-			groupID = "observers"
-		} else if team.IsFreshman {
-			groupID = "freshmen"
-		}
-		teams = append(teams, Teams{
+		teams = append(teams, teamRecord{
 			ID:           team.TeamAccount,
-			GroupIDs:     []string{groupID},
+			GroupIDs:     []string{team.groupID},
 			Name:         team.TeamName,
 			DisplayName:  team.TeamName,
 			Members:      makeMembers(team.TeamMember),
-			Organization: orgMap[team.TeamAffiliation],
+			Organization: orgID,
 		})
-		accounts = append(accounts, Accounts{
+		accounts = append(accounts, accountRecord{
 			ID:       fmt.Sprintf("account_%03d", i+1),
 			Username: team.TeamAccount,
 			Password: team.TeamPassword,
@@ -107,32 +92,23 @@ func convertToJSON(info []FullTeamInfo) error {
 		return err
 	}
 
-	orgb, err := sonic.Marshal(orgs)
-	if err != nil {
+	// Finish validating the whole batch before replacing any files.
+	if err := writeJSON("organizations.json", orgs); err != nil {
 		return err
 	}
-	err = os.WriteFile("organizations.json", orgb, 0o644)
-	if err != nil {
+	if err := writeJSON("teams.json", teams); err != nil {
 		return err
 	}
-
-	teamb, err := sonic.Marshal(teams)
-	if err != nil {
+	if err := writeJSON("accounts.json", accounts); err != nil {
 		return err
 	}
-	err = os.WriteFile("teams.json", teamb, 0o644)
-	if err != nil {
-		return err
-	}
-
-	accountb, err := sonic.Marshal(accounts)
-	if err != nil {
-		return err
-	}
-	err = os.WriteFile("accounts.json", accountb, 0o644)
-	if err != nil {
-		return err
-	}
-
 	return os.WriteFile("id_teamName.tsv", buf.Bytes(), 0o644)
+}
+
+func writeJSON(path string, value any) error {
+	data, err := sonic.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+	return os.WriteFile(path, data, 0o644)
 }

@@ -3,14 +3,16 @@ package main
 import (
 	"os"
 	"testing"
+
+	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 )
 
 func TestInvalidBatchPreservesExports(t *testing.T) {
 	t.Chdir(t.TempDir())
 	names := []string{"organizations.json", "teams.json", "accounts.json", "id_teamName.tsv"}
-	teams := []FullTeamInfo{
-		{TeamID: 3, TeamAccount: "team001", TeamPassword: "test-a"},
-		{TeamID: 7, TeamAccount: "team002"},
+	teams := []exportTeam{
+		{TeamInfo: model.TeamInfo{TeamID: 3, TeamAccount: "team001", TeamPassword: "test-a"}},
+		{TeamInfo: model.TeamInfo{TeamID: 7, TeamAccount: "team002"}},
 	}
 	if err := convertToJSON(teams); err == nil {
 		t.Fatal("expected missing password error")

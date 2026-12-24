@@ -1,9 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -26,59 +27,27 @@ var heading = []string{
 	"队员 3 T 恤尺码",
 }
 
-const column = "ABCDEFGHIJKLMNOP"
-
-func makeCellPos(i, j int) string {
-	return fmt.Sprintf("%c%d", column[j], i+1)
-}
-
-func convertToXLSX(info []FullTeamInfo) error {
+func convertToXLSX(teams []exportTeam, schools map[int]string) (err error) {
 	f := excelize.NewFile()
-	defer func() {
-		if err := f.Close(); err != nil {
-			hlog.Fatalf("xlsx close fail, err: %s", err.Error())
-		}
-	}()
-	err := f.SetDocProps(&excelize.DocProperties{
-		Creator: "UESTC ACM-ICPC Training Team",
-	})
-	if err != nil {
-		hlog.Fatalf("cannot set creator, err: %s", err.Error())
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if err := f.SetDocProps(&excelize.DocProperties{Creator: "UESTC ACM-ICPC Training Team"}); err != nil {
+		return fmt.Errorf("set workbook creator: %w", err)
 	}
-
-	teamTable := make([][]string, 0)
-	teamTable = append(teamTable, heading)
-	for i, team := range info {
-		teamInfo := make([]string, 0)
-		teamInfo = append(teamInfo, fmt.Sprintf("%d", i+1))
-		teamInfo = append(teamInfo, team.TeamName)
-		teamInfo = append(teamInfo, team.TeamAffiliation)
-		isUESTCTeam := "是"
-		if !team.IsParticipant {
-			isUESTCTeam = "否"
+	if err := f.SetSheetRow("Sheet1", "A1", &heading); err != nil {
+		return fmt.Errorf("write spreadsheet header: %w", err)
+	}
+	for i, team := range teams {
+		local := "是"
+		if team.groupID == observers {
+			local = "否"
 		}
-		teamInfo = append(teamInfo, isUESTCTeam)
+		row := []string{strconv.Itoa(i + 1), team.TeamName, team.TeamAffiliation, local}
 		for _, member := range team.TeamMember {
-			teamInfo = append(teamInfo, member.Name)
-			teamInfo = append(teamInfo, idSchoolMap[member.School])
-			teamInfo = append(teamInfo, member.StuID)
-			teamInfo = append(teamInfo, member.Tshirt)
+			row = append(row, member.Name, schools[member.School], member.StuID, member.Tshirt)
 		}
-		teamTable = append(teamTable, teamInfo)
-	}
-
-	for i, row := range teamTable {
-		for j, c := range row {
-			err := f.SetCellStr("Sheet1", makeCellPos(i, j), c)
-			if err != nil {
-				hlog.Fatalf("set cell content failed, err: %s", err.Error())
-			}
+		if err := f.SetSheetRow("Sheet1", fmt.Sprintf("A%d", i+2), &row); err != nil {
+			return fmt.Errorf("write spreadsheet row %d: %w", i+2, err)
 		}
 	}
-
-	err = f.SaveAs("team_export.xlsx")
-	if err != nil {
-		hlog.Fatalf("save file failed, err: %s", err.Error())
-	}
-	return nil
+	return f.SaveAs("team_export.xlsx")
 }
