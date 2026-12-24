@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/csv"
 	"fmt"
 	"os"
 	"strings"
@@ -46,7 +48,9 @@ func convertToJSON(info []FullTeamInfo) error {
 	orgs := make([]Organizations, 0)
 	teams := make([]Teams, 0)
 	accounts := make([]Accounts, 0)
-	idAccTsv := make([]byte, 0)
+	var buf bytes.Buffer
+	tsv := csv.NewWriter(&buf)
+	tsv.Comma = '\t'
 
 	orgCnt := 1
 	orgMap := make(map[string]string, 0)
@@ -94,7 +98,13 @@ func convertToJSON(info []FullTeamInfo) error {
 			Type:     "team",
 			TeamID:   team.TeamAccount,
 		})
-		idAccTsv = append(idAccTsv, fmt.Sprintf("%s\t%s\n", team.TeamAccount, team.TeamName)...)
+		if err := tsv.Write([]string{team.TeamAccount, team.TeamName}); err != nil {
+			return err
+		}
+	}
+	tsv.Flush()
+	if err := tsv.Error(); err != nil {
+		return err
 	}
 
 	orgb, err := sonic.Marshal(orgs)
@@ -124,5 +134,5 @@ func convertToJSON(info []FullTeamInfo) error {
 		return err
 	}
 
-	return os.WriteFile("id_teamName.tsv", idAccTsv, 0o644)
+	return os.WriteFile("id_teamName.tsv", buf.Bytes(), 0o644)
 }
