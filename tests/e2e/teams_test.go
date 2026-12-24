@@ -61,8 +61,10 @@ func together(ops ...operation) []string {
 	results := make([]string, len(ops))
 	var wg sync.WaitGroup
 	for i, op := range ops {
-		wg.Add(1)
-		go func() { defer wg.Done(); <-start; results[i] = op.b.call(op.target, op.req).summary() }()
+		wg.Go(func() {
+			<-start
+			results[i] = op.b.call(op.target, op.req).summary()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -137,9 +139,14 @@ func (s *suite) teams() {
 		b.expect(fmt.Sprintf("JOIN%02d", i+2), join, tc.label, tc.body, tc.want)
 	}
 	s.sql("alter table t_user add constraint qa_fail_write check(belong_team=0) not valid")
-	b.expect("TX03", join, "人数自增后用户更新失败", invite, "1000 database error")
+	b.expect("TX03", join, "用户归属写入失败", invite, "1000 database error")
 	s.sql("alter table t_user drop constraint qa_fail_write")
 	s.consistency("TX04", join, "入队事务回滚")
+	s.sql("alter table t_team add constraint qa_fail_join_count check(member_cnt<>2) not valid")
+	b.expect("TX07", join, "归属已写入但人数自增失败", invite, "1000 database error")
+	s.sql("alter table t_team drop constraint qa_fail_join_count")
+	s.yes("TX08", join, "第二步失败后申请者仍未入队且人数仍为 1",
+		b.call(profile, nil).data()["teamid"] == float64(0) && a.call(team, nil).data()["mem_cnt"] == float64(1))
 	b.expect("JOIN09", join, "使用建队响应入队", invite, ok)
 	b.expect("EDT11", rename, "队员同时修改队名和组织", teamReq("混合队", "混合校"), ok)
 	info = a.expect("TEAM06", team, "另一成员查询变更", nil, ok).data()
@@ -167,10 +174,31 @@ func (s *suite) teams() {
 	s.record("CON05", quit, "最后两人并发退队", "0 / 0", strings.Join(got, " / "))
 	s.consistency("CON06", quit, "并发退队后")
 	c.expect("QUIT05", join, "已解散队伍不再可加入", invite, "1002 no team record")
+	s.sql("create table qa_keep_team (team_id bigint references t_team(team_id))")
+	s.sql("insert into qa_keep_team select team_id from t_team")
+	e.expect("TX09", quit, "最后一人退出时模拟队伍删除失败", nil, "1000 database error")
+	s.yes("TX10", quit, "删除失败后用户归属与队伍人数均已回滚", e.call(team, nil).data()["mem_cnt"] == float64(1))
+	s.sql("drop table qa_keep_team")
 	e.expect("QUIT06", quit, "单成员退出删除队伍", nil, ok)
 	s.record("QUIT07", quit, "所有队伍已解散", "0", s.scalar("select count(*)::text from t_team"))
 	got = together(operation{a, create, teamReq("并发1", "校")}, operation{a, create, teamReq("并发2", "校")})
 	s.record("CON07", create, "同一人并发建队", "0 / "+inTeam, strings.Join(got, " / "))
 	s.consistency("CON08", create, "并发建队后")
-	a.expect("QUIT08", quit, "清理并发建队记录", nil, ok)
+	got = together(operation{a, quit, nil}, operation{a, quit, nil})
+	s.record("QUIT08", quit, "同一成员并发退队只成功一次", "0 / 1002 user is not in a team", strings.Join(got, " / "))
+
+	invite = a.expect("CON09", create, "创建并发建队与入队的目标队伍", teamReq("目标队", "校"), ok).data()
+	got = together(operation{b, create, teamReq("另一个队", "校")}, operation{b, join, invite})
+	s.record("CON10", join, "同一用户同时建队与入队，只有一项成功", "0 / "+inTeam, strings.Join(got, " / "))
+	s.consistency("CON11", team, "建队与入队竞争后")
+	b.expect("CON12", quit, "成功加入或建队的用户可正常退出", nil, ok)
+
+	got = together(operation{a, quit, nil}, operation{c, join, invite})
+	s.yes("CON13", join, "最后一名队员退出时有新成员加入，结果符合任一执行顺序",
+		got[0] == ok && (got[1] == ok || got[1] == "1002 no team record"))
+	s.consistency("CON14", team, "解散与入队竞争后")
+	if got[1] == ok && c.call(quit, nil).summary() != ok {
+		s.t.Fatal("无法清理最后加入的成员")
+	}
+	s.record("CON15", quit, "并发操作及清理后没有遗留队伍", "0", s.scalar("select count(*)::text from t_team"))
 }

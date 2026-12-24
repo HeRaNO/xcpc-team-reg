@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // The route groups allow profile changes before opening. Team writes have
@@ -68,12 +70,51 @@ func (s *suite) settings() {
 		must(s.t, os.Rename(path+".bak", path))
 		s.yes(fmt.Sprintf("CFG%02d", 15+i), tc.bin, "缺少 "+tc.template+" 模板时退出", code > 0 && strings.Contains(log, tc.err))
 	}
+	s.offlineCommands(conf)
 	// Keep one recipient for port selection checks. Every listener is in
 	// the network namespace with the loopback interface only.
 	s.sql("update t_user set belong_team=0 where email<>$1", mailA)
 	s.sql("delete from t_team where team_id not in (select belong_team from t_user)")
 	s.sql("update t_team set member_cnt=1")
 	s.smtpSettings()
+}
+
+// No offline command depends on the verification template or a Redis server.
+func (s *suite) offlineCommands(conf string) {
+	const path = "configs/email-verification.tmpl"
+	must(s.t, os.Rename(path, path+".bak"))
+	defer func() { must(s.t, os.Rename(path+".bak", path)) }()
+
+	var sections obj
+	must(s.t, yaml.Load([]byte(conf), &sections))
+	writeSections := func(names ...string) {
+		selected := obj{}
+		for _, name := range names {
+			selected[name] = sections[name]
+		}
+		data, err := yaml.Dump(selected)
+		must(s.t, err)
+		s.writeConfig(string(data))
+	}
+
+	before := s.box.envelopes()
+	writeSections("RDB")
+	code, _ := s.command(gen)
+	s.yes("CFG17", gen, "只有 PostgreSQL 配置时仍能生成四队账号",
+		code == 0 && s.scalar("select count(distinct team_account)::text from t_team where team_password<>''") == "4")
+	writeSections("RDB", "Contest")
+	code, _ = s.command(exp)
+	s.yes("CFG18", exp, "只配置数据库与比赛时可以导出审核表", code == 0 && len(s.spreadsheet()) == 5)
+	code, _ = s.command(exp, "-f", "json")
+	s.yes("CFG19", exp, "导出四队 JSON 无需邮件配置且未触发 SMTP",
+		code == 0 && len(s.objects("accounts.json")) == 4 && before == s.box.envelopes())
+
+	writeSections("RDB", "Contest", "Email")
+	uid := s.scalar("select user_id::text from t_user where email=$1", mailA)
+	code, _ = s.command(notify, "-retry-ids", uid)
+	s.yes("CFG20", notify, "无需 Redis、Server 或验证码模板即可定向模拟通知",
+		code == 0 && s.box.envelopes() == before+1 && s.box.last().to == mailA)
+	s.writeConfig(conf)
 }
 
 func (s *suite) smtpSettings() {

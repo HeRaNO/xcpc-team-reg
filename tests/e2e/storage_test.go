@@ -63,6 +63,11 @@ func (s *suite) storage() {
 	s.sql("update t_team set member_cnt=0 where team_id=$1", tid)
 	err = rdb.UserQuitTeam(ctx, member)
 	s.yes("DAL16", "UserQuitTeam", "异常人数 0 时拒绝减员", err != nil && err.Code() == "1000")
+	s.sql("update t_team set member_cnt=NULL where team_id=$1", tid)
+	err = rdb.UserQuitTeam(ctx, member)
+	s.yes("DAL19", "UserQuitTeam", "数据库人数为空时拒绝退队，保留成员和队伍",
+		err != nil && err.Code() == "1000" && s.scalar(`select count(*)::text from t_user u
+			join t_team t on u.belong_team=t.team_id where u.user_id=$1 and t.team_id=$2 and t.member_cnt is null`, member, tid) == "1")
 	s.sql("update t_team set member_cnt=3 where team_id=$1", tid)
 	s.sql("update t_user set belong_team=999999 where user_id=$1", free)
 	err = rdb.UserQuitTeam(ctx, free)
@@ -128,6 +133,26 @@ func (s *suite) cacheErrors() {
 	s.yes("CACHE09", "ConsumeEmailToken", "失败和取消均保留原验证码与动作",
 		s.key("EMAILTOKEN:"+addr) == "two" && s.key("EMAILACTION:"+addr) == "reset")
 
+	start := make(chan struct{})
+	results := make(chan berrors.Berror, 2)
+	for range 2 {
+		go func() {
+			<-start
+			results <- cache.ConsumeEmailToken(ctx, addr, "two", "reset")
+		}()
+	}
+	close(start)
+	var success, rejected int
+	for range 2 {
+		if err := <-results; err == nil {
+			success++
+		} else if err.Code() == "1002" {
+			rejected++
+		}
+	}
+	s.yes("CACHE13", "ConsumeEmailToken", "并发消费同一申请只有一次成功", success == 1 && rejected == 1, "B18")
+	s.yes("CACHE14", "ConsumeEmailToken", "成功后同时清理验证码与动作，冷却仍生效",
+		s.key("EMAILTOKEN:"+addr) == "" && s.key("EMAILACTION:"+addr) == "" && s.key("EMAILREQ:"+addr) == "second", "B18")
 	if err := cache.CancelEmailRequest(ctx, addr, "second"); err != nil {
 		s.t.Fatal("failed to clean up test email request")
 	}
