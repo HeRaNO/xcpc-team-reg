@@ -102,7 +102,7 @@ func syncEmailUserIDCache(ctx context.Context, uid int64, email *string) berrors
 
 func GetUserInfoByID(ctx context.Context, uid int64) (*model.UserInfo, berrors.Berror) {
 	rec := make([]model.User, 0)
-	result := db.Model(&model.User{}).Table(tableUserInfo).Where("user_id = ?", uid).Find(&rec)
+	result := db.WithContext(ctx).Model(&model.User{}).Table(tableUserInfo).Where("user_id = ?", uid).Find(&rec)
 
 	if result.Error != nil {
 		hlog.Errorf("GetUserInfoByID(): query failed, err: %+v", result.Error)
