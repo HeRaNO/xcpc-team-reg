@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"time"
 	"uuid"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal"
@@ -68,7 +69,7 @@ func Login(ctx context.Context, c *app.RequestContext) {
 	}
 
 	sid := uuid.New().String()
-	err = redis.SetSession(ctx, &sid, uid)
+	err = redis.SetSession(ctx, &sid, uid, internal.LoginExpireTime*time.Second)
 	if err != nil {
 		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return

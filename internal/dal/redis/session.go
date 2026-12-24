@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -28,9 +29,9 @@ func GetSession(ctx context.Context, sid *string) (int64, berrors.Berror) {
 	return uid, nil
 }
 
-func SetSession(ctx context.Context, sid *string, uid int64) berrors.Berror {
+func SetSession(ctx context.Context, sid *string, uid int64, ttl time.Duration) berrors.Berror {
 	key := makeSessionKey(sid)
-	_, err := redisClient.Set(ctx, key, uid, 0).Result()
+	_, err := redisClient.Set(ctx, key, uid, ttl).Result()
 	if err != nil {
 		hlog.Errorf("SetSession(): redis set error, err: %+v", err)
 		return errRedis
