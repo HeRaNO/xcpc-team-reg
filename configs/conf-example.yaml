@@ -12,12 +12,13 @@ Server:
   Port: 12345
 Email:
   SMTPAddr: "smtp.example.com"
-  SMTPPort: 465
-# SMTPEncMethod: "ssl" # ssl | tls
+  # Required. plain = unencrypted SMTP (25), ssl = implicit TLS (465), tls = mandatory STARTTLS (587)
+  SMTPEncMethod: "ssl"
+  # SMTPPort: 2465 # Optional. Override the port only if required by your provider (1-65535)
   EmailSign: "UESTC ACM-ICPC Training Team"
   EmailAlias: "noreply"
   EmailAddr: "noreply@example.com"
-  EmailPassword: "password"
+  EmailPassword: "password" # Leave empty for a trusted plain SMTP relay without AUTH
 Contest:
   Name: "" # Contest name
   StartTime: "2021-04-06 12:00:00" # Registration start time
