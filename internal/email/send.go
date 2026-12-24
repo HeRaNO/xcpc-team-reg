@@ -3,8 +3,10 @@ package email
 import (
 	"bytes"
 	"context"
+	"errors"
 	"html/template"
 	"time"
+	"uuid"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
@@ -86,37 +88,32 @@ func SendEmailWithToken(ctx context.Context, email, emailType *string) berrors.B
 		}
 	}
 
-	err = redis.GetEmailRequest(ctx, email)
-	if err != nil {
-		return err
-	}
-
 	token, err := utils.GenToken(contest.UserTokenLength)
 	if err != nil {
 		return err
 	}
-
-	err = redis.SetEmailToken(ctx, email, &token, emailTokenExpireTime)
-	if err != nil {
-		return err
-	}
-	err = redis.SetEmailAction(ctx, email, emailType, emailTokenExpireTime)
-	if err != nil {
-		return err
-	}
-	err = redis.SetEmailRequest(ctx, email, emailSendGapTime)
-	if err != nil {
-		return err
-	}
-
 	content, erro := makeTokenEmail(emailTemplate, &token, emailType)
 	if erro != nil {
 		return berrors.New(berrors.ErrInternal, erro.Error())
 	}
+
+	id := uuid.New().String()
+	if err := redis.ReserveEmailRequest(ctx, email, id, token, *emailType, emailSendGapTime, emailTokenExpireTime); err != nil {
+		return err
+	}
 	subject := emailSubjectMap[*emailType]
-	erro = sendEmail(email, &subject, content)
-	if erro != nil {
-		return berrors.New(berrors.ErrInternal, erro.Error())
+	if err := sendEmail(email, &subject, content); err != nil {
+		// Keep the cooldown if delivery is uncertain or only RSET/QUIT failed.
+		var smtpErr *mail.SendError
+		if errors.As(err, &smtpErr) && smtpErr.Reason != mail.ErrSMTPReset &&
+			smtpErr.ErrorCode() >= 400 && smtpErr.ErrorCode() < 600 {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if cacheErr := redis.CancelEmailRequest(cleanup, email, id); cacheErr != nil {
+				return cacheErr
+			}
+		}
+		return berrors.New(berrors.ErrInternal, err.Error())
 	}
 	return nil
 }

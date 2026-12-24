@@ -23,16 +23,6 @@ func GetEmailToken(ctx context.Context, email *string) (string, berrors.Berror) 
 	return ret, nil
 }
 
-func SetEmailToken(ctx context.Context, email, token *string, exptime time.Duration) berrors.Berror {
-	key := makeEmailTokenKey(email)
-	err := redisClient.Set(ctx, key, *token, exptime).Err()
-	if err != nil {
-		hlog.Errorf("SetEmailToken(): redis set error, err: %+v", err)
-		return errRedis
-	}
-	return nil
-}
-
 func DelEmailToken(ctx context.Context, email *string) berrors.Berror {
 	key := makeEmailTokenKey(email)
 	err := redisClient.Del(ctx, key).Err()
@@ -43,23 +33,49 @@ func DelEmailToken(ctx context.Context, email *string) berrors.Berror {
 	return nil
 }
 
-func GetEmailRequest(ctx context.Context, email *string) berrors.Berror {
-	key := makeEmailRequestKey(email)
-	err := redisClient.Get(ctx, key).Err()
-	if errors.Is(err, redis.Nil) {
-		return nil
-	} else if err != nil {
-		hlog.Errorf("GetEmailRequest(): redis query error, err: %+v", err)
-		return errRedis
-	}
-	return errTooFrequent
+// Only publish or remove a token while the cooldown still belongs to the
+// expected request. WATCH detects a competing write between GET and EXEC.
+func updateEmailRequest(ctx context.Context, key, expectedID string, update func(redis.Pipeliner)) error {
+	return redisClient.Watch(ctx, func(tx *redis.Tx) error {
+		id, err := tx.Get(ctx, key).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		if id != expectedID {
+			return redis.TxFailedErr
+		}
+		pipe := tx.TxPipeline()
+		update(pipe)
+		_, err = pipe.Exec(ctx)
+		return err
+	}, key)
 }
 
-func SetEmailRequest(ctx context.Context, email *string, exptime time.Duration) berrors.Berror {
+func ReserveEmailRequest(ctx context.Context, email *string, id, token, action string, cooldown, lifetime time.Duration) berrors.Berror {
 	key := makeEmailRequestKey(email)
-	err := redisClient.Set(ctx, key, "1", exptime).Err()
+	err := updateEmailRequest(ctx, key, "", func(pipe redis.Pipeliner) {
+		pipe.Set(ctx, key, id, cooldown)
+		pipe.Set(ctx, makeEmailTokenKey(email), token, lifetime)
+		pipe.Set(ctx, makeEmailActionKey(email), action, lifetime)
+	})
+	if errors.Is(err, redis.TxFailedErr) {
+		return errTooFrequent
+	}
 	if err != nil {
-		hlog.Errorf("SetEmailRequest(): redis set error, err: %+v", err)
+		hlog.Errorf("ReserveEmailRequest(): redis error: %v", err)
+		return errRedis
+	}
+	return nil
+}
+
+func CancelEmailRequest(ctx context.Context, email *string, id string) berrors.Berror {
+	key := makeEmailRequestKey(email)
+	err := updateEmailRequest(ctx, key, id, func(pipe redis.Pipeliner) {
+		pipe.Del(ctx, key, makeEmailTokenKey(email), makeEmailActionKey(email))
+	})
+	// A late rejection must leave a newer request alone.
+	if err != nil && !errors.Is(err, redis.TxFailedErr) {
+		hlog.Errorf("CancelEmailRequest(): redis error: %v", err)
 		return errRedis
 	}
 	return nil
@@ -71,20 +87,10 @@ func GetEmailAction(ctx context.Context, email *string) (string, berrors.Berror)
 	if errors.Is(err, redis.Nil) {
 		return "", nil
 	} else if err != nil {
-		hlog.Errorf("GetEmailRequest(): redis query error, err: %+v", err)
+		hlog.Errorf("GetEmailAction(): redis query error, err: %+v", err)
 		return "", errRedis
 	}
 	return ret, nil
-}
-
-func SetEmailAction(ctx context.Context, email, action *string, exptime time.Duration) berrors.Berror {
-	key := makeEmailActionKey(email)
-	err := redisClient.Set(ctx, key, *action, exptime).Err()
-	if err != nil {
-		hlog.Errorf("SetEmailAction(): redis set error, err: %+v", err)
-		return errRedis
-	}
-	return nil
 }
 
 func DelEmailAction(ctx context.Context, email *string) berrors.Berror {
