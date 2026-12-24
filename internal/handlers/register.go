@@ -32,27 +32,18 @@ func Register(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errEmptyName))
+	if err := validateUserName(name); err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return
 	}
 
-	stuID := ""
-	eMail := ""
-	isUestcStu := 0
-
-	if req.StuID != nil {
-		if !contest.IsValidStuID(req.StuID) {
-			c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidStuID))
-			return
-		}
-		stuID = *req.StuID
-		eMail = email.MakeStuEmail(req.StuID)
-		isUestcStu = 1
-	} else if req.Email != nil {
-		eMail = *req.Email
-	} else {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoMethod))
+	eMail, err := resolveEmail(req.StuID, req.Email)
+	if err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		return
+	}
+	if err := validatePassword(req.PwdToken); err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return
 	}
 
@@ -79,6 +70,12 @@ func Register(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	stuID := ""
+	isUestcStu := 0
+	if req.StuID != nil {
+		stuID = *req.StuID
+		isUestcStu = 1
+	}
 	regReq := rdb.UserRegInfo{
 		Name:       name,
 		School:     req.School,
@@ -106,13 +103,13 @@ func ForgotPwd(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	eMail := ""
-	if req.StuID != nil {
-		eMail = email.MakeStuEmail(req.StuID)
-	} else if req.Email != nil {
-		eMail = *req.Email
-	} else {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoMethod))
+	eMail, err := resolveEmail(req.StuID, req.Email)
+	if err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		return
+	}
+	if err := validatePassword(req.PwdToken); err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return
 	}
 

@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/internal/email"
 	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
@@ -21,21 +20,13 @@ func SendValidationEmail(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	eMail := ""
-	if req.StuID != nil {
-		if !contest.IsValidStuID(req.StuID) {
-			c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidStuID))
-			return
-		}
-		eMail = email.MakeStuEmail(req.StuID)
-	} else if req.Email != nil {
-		eMail = *req.Email
-	} else {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoMethod))
+	eMail, err := resolveEmail(req.StuID, req.Email)
+	if err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return
 	}
 
-	err := email.SendEmailWithToken(ctx, &eMail, &req.Type)
+	err = email.SendEmailWithToken(ctx, &eMail, &req.Type)
 	if err != nil {
 		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return

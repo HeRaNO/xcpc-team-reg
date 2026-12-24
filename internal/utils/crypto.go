@@ -1,14 +1,15 @@
 package utils
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha512"
+	"crypto/subtle"
+	"encoding/base64"
 	"math/big"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
-	"golang.org/x/crypto/bcrypt"
 )
-
-const sigma = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 // GenToken generates a token whose length is `n`.
 func GenToken(n int) (string, berrors.Berror) {
@@ -38,16 +39,27 @@ func GenSecret(n int) ([]byte, error) {
 	return b, nil
 }
 
+func passwordKey(password string, salt []byte) ([]byte, error) {
+	return pbkdf2.Key(sha512.New, password, salt, passwordIterations, passwordKeySize)
+}
+
+// HashPassword stores the random salt followed by the derived key.
 func HashPassword(pwd *string) (*string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(*pwd), bcrypt.DefaultCost)
+	salt := make([]byte, passwordSaltSize)
+	rand.Read(salt)
+	key, err := passwordKey(*pwd, salt)
 	if err != nil {
 		return nil, err
 	}
-	hashStr := string(hash)
-	return &hashStr, nil
+	encoded := base64.StdEncoding.EncodeToString(append(salt, key...))
+	return &encoded, nil
 }
 
 func ValidatePassword(hashedPwd, plainPwd *string) bool {
-	err := bcrypt.CompareHashAndPassword([]byte(*hashedPwd), []byte(*plainPwd))
-	return err == nil
+	record, err := base64.StdEncoding.DecodeString(*hashedPwd)
+	if err != nil || len(record) != passwordSaltSize+passwordKeySize {
+		return false
+	}
+	key, err := passwordKey(*plainPwd, record[:passwordSaltSize])
+	return err == nil && subtle.ConstantTimeCompare(key, record[passwordSaltSize:]) == 1
 }

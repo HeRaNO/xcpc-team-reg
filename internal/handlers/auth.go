@@ -9,7 +9,6 @@ import (
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/redis"
-	"github.com/HeRaNO/xcpc-team-reg/internal/email"
 	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -42,13 +41,13 @@ func Login(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	eMail := ""
-	if req.StuID != nil {
-		eMail = email.MakeStuEmail(req.StuID)
-	} else if req.Email != nil {
-		eMail = *req.Email
-	} else {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errNoMethod))
+	eMail, err := resolveEmail(req.StuID, req.Email)
+	if err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		return
+	}
+	if err := validatePassword(req.PwdToken); err != nil {
+		c.JSON(consts.StatusOK, utils.ErrorResp(err))
 		return
 	}
 

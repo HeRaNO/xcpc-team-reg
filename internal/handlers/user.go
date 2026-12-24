@@ -55,8 +55,8 @@ func ModifyUserInfo(ctx context.Context, c *app.RequestContext) {
 	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if name == "" {
-			c.JSON(consts.StatusOK, utils.ErrorResp(errEmptyName))
+		if err := validateUserName(name); err != nil {
+			c.JSON(consts.StatusOK, utils.ErrorResp(err))
 			return
 		}
 		req.Name = &name
