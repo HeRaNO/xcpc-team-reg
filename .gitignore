@@ -27,3 +27,4 @@ builds/*
 # AI stuff
 .agents/*
 .codex
+docs/
