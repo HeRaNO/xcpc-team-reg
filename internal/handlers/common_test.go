@@ -11,7 +11,7 @@ func TestNameRuneBoundaries(t *testing.T) {
 	for name, want := range map[string]bool{
 		"": false, "熊": true, strings.Repeat("🐼", 25): true, strings.Repeat("队", 26): false,
 	} {
-		if validateName(&name) != want {
+		if validateName(name) != want {
 			t.Errorf("unexpected result for %q", name)
 		}
 	}

@@ -22,14 +22,13 @@ func main() {
 	}
 
 	for i, team := range teams {
-		teamName := fmt.Sprintf("team%03d", i+1)
+		account := fmt.Sprintf("team%03d", i+1)
 		teamPwd, err := utils.GenToken(contest.UserTokenLength)
 		if err != nil {
 			hlog.Fatalf("cannot gen password, err: %s", err.Msg())
 		}
-		erro := rdb.SetTeamAccPwdByID(team.TeamID, &teamName, &teamPwd)
-		if erro != nil {
-			hlog.Fatalf("update failed, err: %s", erro.Error())
+		if err := rdb.SetTeamAccPwdByID(team.TeamID, account, teamPwd); err != nil {
+			hlog.Fatalf("update failed, err: %s", err)
 		}
 	}
 

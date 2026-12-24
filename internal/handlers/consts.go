@@ -35,5 +35,4 @@ var (
 	errInvalidAffiName    = berrors.New(berrors.ErrWrongInfo, "affiliation name too long or too short")
 	errInvalidTeamID      = berrors.New(berrors.ErrWrongInfo, "invalid team id")
 	errInvalidInviteToken = berrors.New(berrors.ErrWrongInfo, "invalid invite token")
-	errCannotJoin         = berrors.New(berrors.ErrWrongInfo, "cannot join in the team")
 )

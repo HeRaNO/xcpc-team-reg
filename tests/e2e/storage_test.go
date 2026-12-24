@@ -44,16 +44,16 @@ func (s *suite) storage() {
 	name, org := "测试队", "学院"
 	_, _, err = rdb.CreateNewTeam(ctx, 999999, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
 	s.yes("DAL10", "CreateNewTeam", "未找到建队者时回滚", err != nil && err.Msg() == "no user record")
-	_, err = rdb.UserJoinTeam(ctx, 999999, tid)
+	err = rdb.UserJoinTeam(ctx, 999999, tid)
 	s.yes("DAL11", "UserJoinTeam", "未找到入队者时回滚", err != nil && err.Msg() == "no user record")
 	err = rdb.UserQuitTeam(ctx, 999999)
 	s.yes("DAL12", "UserQuitTeam", "未找到退队者时回滚", err != nil && err.Msg() == "no user record")
 	var free, member int64
 	must(s.t, s.db.QueryRow(ctx, "select user_id from t_user where email='unassigned@example.invalid'").Scan(&free))
 	must(s.t, s.db.QueryRow(ctx, "select user_id from t_user where email=$1", mailA).Scan(&member))
-	_, err = rdb.UserJoinTeam(ctx, free, 999999)
+	err = rdb.UserJoinTeam(ctx, free, 999999)
 	s.yes("DAL13", "UserJoinTeam", "目标队消失时返回未找到", err != nil && err.Msg() == "no team record")
-	_, err = rdb.UserJoinTeam(ctx, member, tid)
+	err = rdb.UserJoinTeam(ctx, member, tid)
 	s.yes("DAL14", "UserJoinTeam", "事务内拒绝重复入队", err != nil && err.Code() == "1002")
 	_, _, err = rdb.CreateNewTeam(ctx, member, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
 	s.yes("DAL15", "CreateNewTeam", "事务内拒绝重复建队", err != nil && err.Code() == "1002")
@@ -71,7 +71,7 @@ func (s *suite) storage() {
 	// Simulate a timed-out caller. Each cancelled operation must report an
 	// error and roll back. No database shutdown or host-wide fault injection.
 	_, _, createErr := rdb.CreateNewTeam(cancelled, free, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
-	_, joinErr := rdb.UserJoinTeam(cancelled, free, tid)
+	joinErr := rdb.UserJoinTeam(cancelled, free, tid)
 	_, getTeamErr := rdb.GetTeamInfoByTeamID(cancelled, tid)
 	_, lookupErr := rdb.GetUserIDByEmail(cancelled, &addr)
 	_, authErr := rdb.GetAuthInfo(cancelled, member)

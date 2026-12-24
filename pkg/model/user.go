@@ -12,7 +12,7 @@ type User struct {
 }
 
 type UserInfo struct {
-	Name       string `json:"name"`
+	Name       string `gorm:"column:user_name" json:"name"`
 	School     int    `json:"school"`
 	StuID      string `json:"stuid"`
 	BelongTeam int64  `json:"teamid"`

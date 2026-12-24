@@ -12,6 +12,7 @@ var (
 	errDB             = berrors.New(berrors.ErrInternal, "database error")
 	errDuplicatedName = berrors.New(berrors.ErrWrongInfo, "team name has already been used")
 	errDuplicatedUser = berrors.New(berrors.ErrWrongInfo, "email has already been registered")
+	errTeamFull       = berrors.New(berrors.ErrWrongInfo, "cannot join in the team")
 	errAlreadyInTeam  = berrors.New(berrors.ErrWrongInfo, "user has already joined in a team")
 	errNoTeamRecord   = berrors.New(berrors.ErrWrongInfo, "no team record")
 	errNoUserRecord   = berrors.New(berrors.ErrWrongInfo, "no user record")

@@ -2,147 +2,95 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"strconv"
-	"strings"
 
+	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
-	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 )
 
-func CreateTeam(ctx context.Context, c *app.RequestContext) {
+// Preserve the API's early rejection for members. The conditional write in
+// the database decides concurrent requests that both passed this check.
+func unassignedUserID(ctx context.Context, c *app.RequestContext) (int64, berrors.Berror) {
 	uid, err := getUID(c)
 	if err != nil {
-		hlog.Errorf("CreateTeam(): getUID failed, err: %+v", err.Msg())
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
-		return
+		return 0, errInternal
 	}
-
-	usrInfo, err := rdb.GetUserInfoByID(ctx, uid)
+	tid, err := rdb.GetUserTeamID(ctx, uid)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
+		return 0, err
 	}
-	if usrInfo.BelongTeam != 0 {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInTeam))
-		return
+	if tid != 0 {
+		return 0, errInTeam
 	}
+	return uid, nil
+}
 
-	req := model.TeamInfoModifyReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("CreateTeam(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
+func CreateTeam(ctx context.Context, c *app.RequestContext) {
+	uid, err := unassignedUserID(ctx, c)
+	if err != nil {
+		fail(c, err)
 		return
 	}
-
+	var req model.TeamInfoModifyReq
+	if !bindRequest(c, &req) {
+		return
+	}
 	if req.TeamName == nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errEmptyTeamName))
+		fail(c, errEmptyTeamName)
 		return
 	}
-	name := strings.TrimSpace(*req.TeamName)
-	if !validateName(&name) {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidTeamName))
+	if err := normalizeTeamFields(&req); err != nil {
+		fail(c, err)
 		return
 	}
-
 	if req.TeamAffiliation == nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errEmptyAffiName))
-		return
-	}
-	affi := strings.TrimSpace(*req.TeamAffiliation)
-	if !validateName(&affi) {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidAffiName))
+		fail(c, errEmptyAffiName)
 		return
 	}
 
-	newReq := model.TeamInfoModifyReq{
-		TeamName:        &name,
-		TeamAffiliation: &affi,
-	}
-	tid, inviteToken, err := rdb.CreateNewTeam(ctx, uid, &newReq)
+	tid, token, err := rdb.CreateNewTeam(ctx, uid, &req)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
-
-	resp := model.JoinTeamReq{
-		TeamID:      fmt.Sprintf("%d", tid),
-		InviteToken: inviteToken,
-	}
-	c.JSON(consts.StatusOK, utils.SuccessResp(&resp))
+	respond(c, model.JoinTeamReq{TeamID: strconv.FormatInt(tid, 10), InviteToken: token}, nil)
 }
 
 func JoinTeam(ctx context.Context, c *app.RequestContext) {
-	uid, err := getUID(c)
+	uid, err := unassignedUserID(ctx, c)
 	if err != nil {
-		hlog.Errorf("JoinTeam(): getUID failed, err: %+v", err.Msg())
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
+		fail(c, err)
 		return
 	}
-
-	usrInfo, err := rdb.GetUserInfoByID(ctx, uid)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+	var req model.JoinTeamReq
+	if !bindRequest(c, &req) {
 		return
 	}
-	if usrInfo.BelongTeam != 0 {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInTeam))
+	tid, parseErr := strconv.ParseInt(req.TeamID, 10, 64)
+	if parseErr != nil {
+		fail(c, errInvalidTeamID)
 		return
 	}
-
-	req := model.JoinTeamReq{}
-	erro := c.BindAndValidate(&req)
-	if erro != nil {
-		hlog.Errorf("CreateTeam(): BindAndValidate failed, err: %+v", erro)
-		c.JSON(consts.StatusOK, utils.ErrorResp(errWrongReqFmt))
-		return
-	}
-
-	tid, erro := strconv.ParseInt(req.TeamID, 10, 64)
-	if erro != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidTeamID))
-		return
-	}
-
 	token, err := rdb.GetTeamInviteTokenByTeamID(ctx, tid)
 	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
+		fail(c, err)
 		return
 	}
-	if *token != req.InviteToken {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInvalidInviteToken))
+	if token != req.InviteToken {
+		fail(c, errInvalidInviteToken)
 		return
 	}
 
-	joined, err := rdb.UserJoinTeam(ctx, uid, tid)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	if !joined {
-		c.JSON(consts.StatusOK, utils.ErrorResp(errCannotJoin))
-		return
-	}
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	respond(c, "ok", rdb.UserJoinTeam(ctx, uid, tid))
 }
 
 func QuitTeam(ctx context.Context, c *app.RequestContext) {
 	uid, err := getUID(c)
 	if err != nil {
-		hlog.Errorf("QuitTeam(): getUID failed, err: %+v", err.Msg())
-		c.JSON(consts.StatusOK, utils.ErrorResp(errInternal))
+		fail(c, errInternal)
 		return
 	}
-
-	err = rdb.UserQuitTeam(ctx, uid)
-	if err != nil {
-		c.JSON(consts.StatusOK, utils.ErrorResp(err))
-		return
-	}
-	c.JSON(consts.StatusOK, utils.SuccessResp("ok"))
+	respond(c, "ok", rdb.UserQuitTeam(ctx, uid))
 }

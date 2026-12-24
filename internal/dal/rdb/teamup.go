@@ -3,177 +3,133 @@ package rdb
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
+	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-func UserJoinTeam(ctx context.Context, uid, tid int64) (bool, berrors.Berror) {
-	trans := db.Begin()
-	if trans.Error != nil {
-		hlog.Errorf("UserJoinTeam(): begin trans failed, err: %+v", trans.Error)
-		return false, errDB
+func CreateNewTeam(ctx context.Context, uid int64, req *model.TeamInfoModifyReq) (int64, string, berrors.Berror) {
+	token, tokenErr := utils.GenToken(contest.UserTokenLength)
+	if tokenErr != nil {
+		return 0, "", tokenErr
 	}
-
-	usr := model.User{}
-	err := trans.WithContext(ctx).
-		Table(tableUserInfo).
-		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("user_id = ?", uid).
-		Take(&usr).Error
+	team := model.Team{
+		TeamName:        *req.TeamName,
+		TeamAffiliation: *req.TeamAffiliation,
+		MemberCnt:       1,
+		InviteToken:     token,
+	}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table(tableTeamInfo).Create(&team).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return errDuplicatedName
+			}
+			return err
+		}
+		return assignTeam(tx, uid, team.TeamID)
+	})
 	if err != nil {
-		trans.WithContext(ctx).Rollback()
+		return 0, "", databaseError("create team", err)
+	}
+	return team.TeamID, token, nil
+}
+
+// A conditional write serializes competing joins and team creations for a
+// single user. Only a failed assignment needs a lookup to explain the conflict.
+func assignTeam(tx *gorm.DB, uid, tid int64) error {
+	result := tx.Table(tableUserInfo).Where("user_id = ? AND belong_team = 0", uid).
+		UpdateColumn("belong_team", tid)
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.Error
+	}
+	if _, err := userTeamID(tx, uid); err != nil {
+		return err
+	}
+	return errAlreadyInTeam
+}
+
+func GetUserTeamID(ctx context.Context, uid int64) (int64, berrors.Berror) {
+	tid, err := userTeamID(db.WithContext(ctx), uid)
+	return tid, databaseError("get user team", err)
+}
+
+func userTeamID(query *gorm.DB, uid int64) (int64, error) {
+	var user model.User
+	err := query.Table(tableUserInfo).Select("belong_team").Where("user_id = ?", uid).Take(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, errNoUserRecord
+	}
+	return user.BelongTeam, err
+}
+
+func UserJoinTeam(ctx context.Context, uid, tid int64) berrors.Berror {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Always update the user before an existing team, including on quit.
+		if err := assignTeam(tx, uid, tid); err != nil {
+			return err
+		}
+		result := tx.Table(tableTeamInfo).
+			Where("team_id = ? AND member_cnt < ?", tid, contest.MaxTeamMember).
+			UpdateColumn("member_cnt", gorm.Expr("member_cnt + 1"))
+		if result.Error != nil || result.RowsAffected == 1 {
+			return result.Error
+		}
+		var team model.Team
+		err := tx.Table(tableTeamInfo).Select("team_id").Where("team_id = ?", tid).Take(&team).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			hlog.Infof("UserJoinTeam(): no user record, uid: %d", uid)
-			return false, errNoUserRecord
+			return errNoTeamRecord
 		}
-		hlog.Errorf("UserJoinTeam(): query user failed, err: %+v", err)
-		return false, errDB
-	}
-	if usr.BelongTeam != 0 {
-		trans.WithContext(ctx).Rollback()
-		return false, errAlreadyInTeam
-	}
-
-	result := trans.WithContext(ctx).
-		Table(tableTeamInfo).
-		Where("team_id = ? AND member_cnt < ?", tid, contest.MaxTeamMember).
-		UpdateColumn("member_cnt", gorm.Expr("member_cnt + 1"))
-	if result.Error != nil {
-		trans.WithContext(ctx).Rollback()
-		hlog.Errorf("UserJoinTeam(): update member cnt trans failed, err: %+v", result.Error)
-		return false, errDB
-	}
-	if result.RowsAffected == 0 {
-		team := model.Team{}
-		err = trans.WithContext(ctx).Table(tableTeamInfo).Where("team_id = ?", tid).Take(&team).Error
-		trans.WithContext(ctx).Rollback()
-		if err == nil {
-			return false, nil
+		if err != nil {
+			return err
 		}
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			hlog.Infof("UserJoinTeam(): no team record, tid: %d", tid)
-			return false, errNoTeamRecord
-		}
-		hlog.Errorf("UserJoinTeam(): query team failed, err: %+v", err)
-		return false, errDB
-	}
-
-	result = trans.WithContext(ctx).
-		Table(tableUserInfo).
-		Where("user_id = ? AND belong_team = 0", uid).
-		Update("belong_team", tid)
-	if result.Error != nil {
-		hlog.Errorf("UserJoinTeam(): update user belong team trans failed, err: %+v", result.Error)
-		trans.WithContext(ctx).Rollback()
-		return false, errDB
-	}
-	if result.RowsAffected == 0 {
-		hlog.Errorf("UserJoinTeam(): unexpected rows affected when updating user, uid: %d, tid: %d", uid, tid)
-		trans.WithContext(ctx).Rollback()
-		return false, errDB
-	}
-
-	if err := trans.Commit().Error; err != nil {
-		hlog.Errorf("UserJoinTeam(): transaction failed, err: %+v", err)
-		return false, errDB
-	}
-	return true, nil
+		return errTeamFull
+	})
+	return databaseError("join team", err)
 }
 
 func UserQuitTeam(ctx context.Context, uid int64) berrors.Berror {
-	trans := db.Begin()
-	if trans.Error != nil {
-		hlog.Errorf("UserQuitTeam(): begin trans failed, err: %+v", trans.Error)
-		return errDB
-	}
-
-	usr := model.User{}
-	err := trans.WithContext(ctx).
-		Table(tableUserInfo).
-		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("user_id = ?", uid).
-		Take(&usr).Error
-	if err != nil {
-		trans.WithContext(ctx).Rollback()
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			hlog.Infof("UserQuitTeam(): no user record, uid: %d", uid)
-			return errNoUserRecord
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the user to keep the old team ID until membership is cleared.
+		lock := clause.Locking{Strength: clause.LockingStrengthUpdate}
+		tid, err := userTeamID(tx.Clauses(lock), uid)
+		if err != nil {
+			return err
 		}
-		hlog.Errorf("UserQuitTeam(): query user failed, err: %+v", err)
-		return errDB
-	}
+		if tid == 0 {
+			return errNotInATeam
+		}
+		if err := tx.Table(tableUserInfo).Where("user_id = ?", uid).UpdateColumn("belong_team", 0).Error; err != nil {
+			return err
+		}
+		return removeTeamMember(tx, tid)
+	})
+	return databaseError("quit team", err)
+}
 
-	tid := usr.BelongTeam
-	if tid == 0 {
-		trans.WithContext(ctx).Rollback()
-		hlog.Infof("UserQuitTeam(): user is not in a team, uid: %d", uid)
-		return errNotInATeam
-	}
-
-	team := model.Team{}
-	err = trans.WithContext(ctx).
-		Table(tableTeamInfo).
-		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+// UPDATE holds the team row until commit. No concurrent join can see a
+// zero-member team between the decrement and deletion.
+func removeTeamMember(tx *gorm.DB, tid int64) error {
+	var team model.Team
+	result := tx.Table(tableTeamInfo).Model(&team).
+		Clauses(clause.Returning{Columns: []clause.Column{{Name: "member_cnt"}}}).
 		Where("team_id = ?", tid).
-		Take(&team).Error
-	if err != nil {
-		trans.WithContext(ctx).Rollback()
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			hlog.Errorf("UserQuitTeam(): no team record, tid: %d", tid)
-			return errNoTeamRecord
-		}
-		hlog.Errorf("UserQuitTeam(): query team failed, err: %+v", err)
-		return errDB
-	}
-	if team.MemberCnt < 1 {
-		trans.WithContext(ctx).Rollback()
-		hlog.Errorf("UserQuitTeam(): team member cnt < 1, tid: %d", tid)
-		return errDB
-	}
-
-	result := trans.WithContext(ctx).
-		Table(tableUserInfo).
-		Where("user_id = ? AND belong_team = ?", uid, tid).
-		Update("belong_team", 0)
+		UpdateColumn("member_cnt", gorm.Expr("COALESCE(member_cnt, 0) - 1"))
 	if result.Error != nil {
-		hlog.Errorf("UserQuitTeam(): update user trans failed, err: %+v", result.Error)
-		trans.WithContext(ctx).Rollback()
-		return errDB
+		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		hlog.Errorf("UserQuitTeam(): unexpected rows affected when updating user, uid: %d, tid: %d", uid, tid)
-		trans.WithContext(ctx).Rollback()
-		return errDB
+		return errNoTeamRecord
 	}
-
-	var resultTeam *gorm.DB
-	if team.MemberCnt == 1 {
-		resultTeam = trans.WithContext(ctx).Table(tableTeamInfo).Where("team_id = ?", tid).Delete(&model.Team{})
-	} else {
-		resultTeam = trans.WithContext(ctx).
-			Table(tableTeamInfo).
-			Where("team_id = ? AND member_cnt > 0", tid).
-			UpdateColumn("member_cnt", gorm.Expr("member_cnt - 1"))
+	if team.MemberCnt < 0 {
+		return fmt.Errorf("invalid member count for team %d", tid)
 	}
-	if resultTeam.Error != nil {
-		hlog.Errorf("UserQuitTeam(): update team trans failed, err: %+v", resultTeam.Error)
-		trans.WithContext(ctx).Rollback()
-		return errDB
-	}
-	if resultTeam.RowsAffected != 1 {
-		hlog.Errorf("UserQuitTeam(): unexpected rows affected when updating team, tid: %d, rows: %d", tid, resultTeam.RowsAffected)
-		trans.WithContext(ctx).Rollback()
-		return errDB
-	}
-
-	if err := trans.Commit().Error; err != nil {
-		hlog.Errorf("UserQuitTeam(): transaction failed, err: %+v", err)
-		return errDB
+	if team.MemberCnt == 0 {
+		return tx.Table(tableTeamInfo).Where("team_id = ?", tid).Delete(&model.Team{}).Error
 	}
 	return nil
 }
