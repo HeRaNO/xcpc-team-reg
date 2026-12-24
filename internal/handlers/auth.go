@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"uuid"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal"
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
@@ -14,7 +15,6 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
-	"github.com/google/uuid"
 	"github.com/hertz-contrib/sessions"
 )
 
@@ -68,7 +68,7 @@ func Login(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	sid := uuid.NewString()
+	sid := uuid.New().String()
 	err = redis.SetSession(ctx, &sid, uid)
 	if err != nil {
 		c.JSON(consts.StatusOK, utils.ErrorResp(err))

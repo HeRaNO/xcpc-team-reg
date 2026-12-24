@@ -10,7 +10,7 @@ import (
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/redis"
 	"github.com/HeRaNO/xcpc-team-reg/internal/email"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/goccy/go-yaml"
+	"go.yaml.in/yaml/v4"
 )
 
 var Domain string
@@ -21,8 +21,8 @@ func initConfigFile(filePath *string) *config.Configure {
 		hlog.Fatalf("read config file failed, err: %+v", err)
 	}
 	conf := config.Configure{}
-	if err = yaml.Unmarshal(fileBytes, &conf); err != nil {
-		hlog.Fatalf("unmarshal yaml file failed, err: %+v", err)
+	if err = yaml.Load(fileBytes, &conf); err != nil {
+		hlog.Fatalf("load yaml file failed, err: %+v", err)
 	}
 	return &conf
 }
