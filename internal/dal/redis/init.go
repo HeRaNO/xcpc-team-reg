@@ -5,27 +5,24 @@ import (
 	"fmt"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/config"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/redis/go-redis/v9"
 )
 
 var redisClient *redis.Client
 
-func Init(conf *config.RedisConfig) {
+func Init(conf *config.RedisConfig) error {
 	if conf == nil {
-		hlog.Fatal("Redis config failed: conf is nil")
-		panic("make static check happy")
+		return fmt.Errorf("missing Redis configuration")
 	}
-	redisClient = redis.NewClient(&redis.Options{
+	client := redis.NewClient(&redis.Options{
 		Addr:         fmt.Sprintf("%s:%d", conf.Host, conf.Port),
 		Password:     conf.Password,
 		MaxIdleConns: maxIdle,
 	})
-	if redisClient == nil {
-		hlog.Fatal("init Redis failed: redisClient == nil")
+	if err := client.Ping(context.Background()).Err(); err != nil {
+		_ = client.Close()
+		return fmt.Errorf("ping redis failed: %w", err)
 	}
-	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		hlog.Fatalf("init Redis failed: ping redis failed, err: %+v", err)
-	}
-	hlog.Info("init Redis finished successfully")
+	redisClient = client
+	return nil
 }

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/config"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/wneessen/go-mail"
 )
 
@@ -47,24 +46,26 @@ func newSMTPClient(conf *config.EmailConfig) (*mail.Client, error) {
 	)
 }
 
-func Init(conf *config.EmailConfig) {
+// Sender owns one SMTP configuration and the template for its command.
+type Sender struct {
+	client *mail.Client
+	tmpl   *template.Template
+	from   string
+	sign   string
+}
+
+func NewSender(conf *config.EmailConfig, tmpl *template.Template) (*Sender, error) {
 	if conf == nil {
-		hlog.Fatal("Email config failed: conf is nil")
-		panic("make static check happy")
+		return nil, fmt.Errorf("missing Email configuration")
 	}
-	emailSign = conf.EmailSign
-	emailFrom = fmt.Sprintf("%s <%s>", conf.EmailAlias, conf.EmailAddr)
-
-	c, err := newSMTPClient(conf)
+	client, err := newSMTPClient(conf)
 	if err != nil {
-		hlog.Fatalf("create email client failed, err: %+v", err)
+		return nil, fmt.Errorf("create email client failed: %w", err)
 	}
-	client = c
-
-	tmpl, err := template.ParseFiles("./configs/email-verification.tmpl")
-	if err != nil {
-		hlog.Fatalf("parse email template failed, err: %+v", err)
-	}
-	emailTemplate = tmpl
-	hlog.Info("init email finished successfully")
+	return &Sender{
+		client: client,
+		tmpl:   tmpl,
+		from:   fmt.Sprintf("%s <%s>", conf.EmailAlias, conf.EmailAddr),
+		sign:   conf.EmailSign,
+	}, nil
 }

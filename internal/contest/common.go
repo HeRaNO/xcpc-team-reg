@@ -1,6 +1,7 @@
 package contest
 
 import (
+	"slices"
 	"time"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
@@ -20,22 +21,16 @@ func IsValidSchool(id int) bool {
 	return ok
 }
 
-func IsValidStuID(id *string) bool {
-	return utils.IsNumber(id) && validStuIDLength[len(*id)]
+func IsValidStuID(id string) bool {
+	return slices.Contains(validStuIDLengths, len(id)) && utils.IsNumber(id)
 }
 
-func IsValidTshirtSize(size *string) bool {
-	return validTshirtSize[*size]
+func IsValidTshirtSize(size string) bool {
+	return slices.Contains(info.TshirtSize, size)
 }
 
 func ContestInfo() model.ContestInfo {
-	return model.ContestInfo{
-		Name:       name,
-		StartTime:  startTimeStr,
-		EndTime:    endTimeStr,
-		Note:       note,
-		TshirtSize: tshirtSize,
-	}
+	return info
 }
 
 func GetIDSchoolMap() map[int]string {

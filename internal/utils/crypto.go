@@ -14,9 +14,9 @@ import (
 // GenToken generates a token whose length is `n`.
 func GenToken(n int) (string, berrors.Berror) {
 	b := make([]byte, n)
-	rng := new(big.Int).SetInt64(int64(len(sigma)))
-	for i := 0; i < n; i++ {
-		idx, err := rand.Int(rand.Reader, rng)
+	alphabetSize := big.NewInt(int64(len(sigma)))
+	for i := range b {
+		idx, err := rand.Int(rand.Reader, alphabetSize)
 		if err != nil {
 			return "", berrors.New(berrors.ErrInternal, err.Error())
 		}
@@ -25,18 +25,11 @@ func GenToken(n int) (string, berrors.Berror) {
 	return string(b), nil
 }
 
-// GenSecret generates a bytes-secret whose length is `n`.
-func GenSecret(n int) ([]byte, error) {
+// GenSecret returns n cryptographically random bytes.
+func GenSecret(n int) []byte {
 	b := make([]byte, n)
-	rng := new(big.Int).SetInt64(256)
-	for i := 0; i < n; i++ {
-		idx, err := rand.Int(rand.Reader, rng)
-		if err != nil {
-			return b, err
-		}
-		b[i] = byte(idx.Uint64())
-	}
-	return b, nil
+	rand.Read(b)
+	return b
 }
 
 func passwordKey(password string, salt []byte) ([]byte, error) {
@@ -44,22 +37,22 @@ func passwordKey(password string, salt []byte) ([]byte, error) {
 }
 
 // HashPassword stores the random salt followed by the derived key.
-func HashPassword(pwd *string) (*string, error) {
+func HashPassword(pwd string) (string, error) {
 	salt := make([]byte, passwordSaltSize)
 	rand.Read(salt)
-	key, err := passwordKey(*pwd, salt)
+	key, err := passwordKey(pwd, salt)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	encoded := base64.StdEncoding.EncodeToString(append(salt, key...))
-	return &encoded, nil
+	return encoded, nil
 }
 
-func ValidatePassword(hashedPwd, plainPwd *string) bool {
-	record, err := base64.StdEncoding.DecodeString(*hashedPwd)
+func ValidatePassword(hashedPwd, plainPwd string) bool {
+	record, err := base64.StdEncoding.DecodeString(hashedPwd)
 	if err != nil || len(record) != passwordSaltSize+passwordKeySize {
 		return false
 	}
-	key, err := passwordKey(*plainPwd, record[:passwordSaltSize])
+	key, err := passwordKey(plainPwd, record[:passwordSaltSize])
 	return err == nil && subtle.ConstantTimeCompare(key, record[passwordSaltSize:]) == 1
 }

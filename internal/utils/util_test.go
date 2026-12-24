@@ -27,8 +27,7 @@ func TestGeneratedFieldLengths(t *testing.T) {
 		if err != nil || len(token) != n || strings.Trim(token, sigma) != "" {
 			t.Errorf("unexpected token format for length %d", n)
 		}
-		b, e := GenSecret(n)
-		if e != nil || len(b) != n {
+		if len(GenSecret(n)) != n {
 			t.Errorf("unexpected secret length for %d", n)
 		}
 	}
@@ -36,21 +35,21 @@ func TestGeneratedFieldLengths(t *testing.T) {
 
 func TestUnicodePassword(t *testing.T) {
 	input := strings.Repeat("甲", 64)
-	hash, err := HashPassword(&input)
-	if err != nil || !ValidatePassword(hash, &input) {
+	hash, err := HashPassword(input)
+	if err != nil || !ValidatePassword(hash, input) {
 		t.Fatal("64-character password did not round trip")
 	}
-	other, err := HashPassword(&input)
-	if err != nil || *hash == *other {
+	other, err := HashPassword(input)
+	if err != nil || hash == other {
 		t.Fatal("independent password records should have independent salts")
 	}
 	for _, malformed := range []string{"", "?", "YQ=="} {
-		if ValidatePassword(&malformed, &input) {
+		if ValidatePassword(malformed, input) {
 			t.Fatal("invalid password record accepted")
 		}
 	}
 	different := strings.Repeat("甲", 63) + "乙"
-	if ValidatePassword(hash, &different) {
+	if ValidatePassword(hash, different) {
 		t.Error("the last character must be checked")
 	}
 }
@@ -60,7 +59,7 @@ func TestPBKDF2Record(t *testing.T) {
 	// The stored record is base64(salt || key).
 	record := "AAECAwQFBgcICQoLDA0ODyal1sIJqMM3uSBLnlMxW6eNUfy3iwOZCV/phF6ypoa9"
 	password := strings.Repeat("🐼", 64)
-	if !ValidatePassword(&record, &password) {
+	if !ValidatePassword(record, password) {
 		t.Fatal("could not verify independent PBKDF2-HMAC-SHA512 test record")
 	}
 }

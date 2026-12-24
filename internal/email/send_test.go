@@ -12,10 +12,11 @@ func TestVerificationRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sender := Sender{tmpl: tmpl}
 	code := "qa123456"
 	for _, action := range []string{"register", "reset"} {
-		b, err := makeTokenEmail(tmpl, &code, &action)
-		if err != nil || !strings.Contains(string(b), code) {
+		b, err := sender.RenderVerification(action, code)
+		if err != nil || !strings.Contains(b, code) {
 			t.Errorf("unexpected %s template result", action)
 		}
 	}
@@ -27,12 +28,12 @@ func TestAccountRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	name, contest, account, pass := "甲 & 乙", "QA<测试>", "team001", "placeholder"
-	b, err := makeTeamAccountEmail(tmpl, &name, &contest, &account, &pass)
+	b, err := (&Sender{tmpl: tmpl}).renderAccount(Account{name, contest, account, pass})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"甲 &amp; 乙", "QA&lt;测试&gt;", account, pass} {
-		if !strings.Contains(string(b), field) {
+		if !strings.Contains(b, field) {
 			t.Errorf("missing rendered field %s", field)
 		}
 	}
@@ -40,11 +41,11 @@ func TestAccountRendering(t *testing.T) {
 
 func TestRendererErrors(t *testing.T) {
 	tmpl := template.Must(template.New("bad").Parse("{{.MissingField}}"))
-	v := "register"
-	if _, err := makeTokenEmail(tmpl, &v, &v); err == nil {
+	sender := Sender{tmpl: tmpl}
+	if _, err := sender.RenderVerification("register", "test"); err == nil {
 		t.Error("token rendering should fail")
 	}
-	if _, err := makeTeamAccountEmail(tmpl, &v, &v, &v, &v); err == nil {
+	if _, err := sender.renderAccount(Account{}); err == nil {
 		t.Error("account rendering should fail")
 	}
 }

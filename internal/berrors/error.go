@@ -4,7 +4,6 @@ package berrors
 type Berror interface {
 	error
 	Code() string
-	Msg() string
 }
 
 type businessError struct {
@@ -18,4 +17,3 @@ func New(code, message string) Berror {
 
 func (e *businessError) Error() string { return e.message }
 func (e *businessError) Code() string  { return e.code }
-func (e *businessError) Msg() string   { return e.message }

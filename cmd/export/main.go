@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal"
+	"github.com/HeRaNO/xcpc-team-reg/internal/config"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
@@ -35,10 +35,19 @@ func isFreshman(id string) bool {
 }
 
 func main() {
-	initConfigFile := flag.String("c", "./configs/conf.yaml", "the path of configure file")
+	path := flag.String("c", "./configs/conf.yaml", "path to the configuration file")
 	exportForm := flag.String("f", "xlsx", "export form of team info, can be: xlsx and json")
 	flag.Parse()
-	internal.InitConfig(initConfigFile)
+	conf, err := config.Load(*path)
+	if err != nil {
+		hlog.Fatal(err)
+	}
+	if err := contest.Init(conf.Contest); err != nil {
+		hlog.Fatal(err)
+	}
+	if err := rdb.Init(conf.RDB); err != nil {
+		hlog.Fatal(err)
+	}
 
 	ctx := context.Background()
 	idSchoolMap = contest.GetIDSchoolMap()

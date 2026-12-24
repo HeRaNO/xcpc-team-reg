@@ -1,58 +1,46 @@
 package contest
 
 import (
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/config"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 )
 
 var (
-	name, note               string
-	startTime, endTime       time.Time
-	startTimeStr, endTimeStr string
-	idSchoolMap              map[int]string
-	validStuIDLength         map[int]bool
-	validTshirtSize          map[string]bool
-	tshirtSize               []string
+	info               model.ContestInfo
+	startTime, endTime time.Time
+	idSchoolMap        map[int]string
 )
 
-func Init(conf *config.ContestConfig) {
+func Init(conf *config.ContestConfig) error {
 	if conf == nil {
-		hlog.Fatal("Contest config failed: conf is nil")
-		panic("make static check happy")
+		return fmt.Errorf("missing Contest configuration")
 	}
-	name, note = conf.Name, conf.Note
-	startTimeStr, endTimeStr = conf.StartTime, conf.EndTime
-	loc, err := time.LoadLocation("Local")
+	start, err := time.ParseInLocation(time.DateTime, conf.StartTime, time.Local)
 	if err != nil {
-		hlog.Fatalf("Contest config failed: cannot load local time config, err: %+v", err)
+		return fmt.Errorf("cannot parse start time: %w", err)
 	}
-	st, err := time.ParseInLocation("2006-01-02 15:04:05", conf.StartTime, loc)
+	end, err := time.ParseInLocation(time.DateTime, conf.EndTime, time.Local)
 	if err != nil {
-		hlog.Fatalf("Contest config failed: cannot parse start time, err: %+v", err)
+		return fmt.Errorf("cannot parse end time: %w", err)
 	}
-	ed, err := time.ParseInLocation("2006-01-02 15:04:05", conf.EndTime, loc)
-	if err != nil {
-		hlog.Fatalf("Contest config failed: cannot parse end time, err: %+v", err)
+	if !start.Before(end) {
+		return fmt.Errorf("contest start time is not before contest end time")
 	}
-	if !st.Before(ed) {
-		hlog.Fatal("Contest config failed: contest start time is not before contest end time")
+	info = model.ContestInfo{
+		Name:       conf.Name,
+		Note:       conf.Note,
+		StartTime:  conf.StartTime,
+		EndTime:    conf.EndTime,
+		TshirtSize: slices.Clone(conf.ValidTshirtSize),
 	}
-	startTime, endTime = st, ed
-
-	idSchoolMap = make(map[int]string)
-	validStuIDLength = make(map[int]bool)
-	validTshirtSize = make(map[string]bool)
-	tshirtSize = conf.ValidTshirtSize
-	for i, schoolName := range conf.SchoolName {
-		idSchoolMap[i+1] = schoolName
+	startTime, endTime = start, end
+	idSchoolMap = make(map[int]string, len(conf.SchoolName))
+	for i, name := range conf.SchoolName {
+		idSchoolMap[i+1] = name
 	}
-	for _, stuIDLength := range ValidStuIDLength {
-		validStuIDLength[stuIDLength] = true
-	}
-	for _, size := range conf.ValidTshirtSize {
-		validTshirtSize[size] = true
-	}
-	hlog.Info("init contest finished successfully")
+	return nil
 }

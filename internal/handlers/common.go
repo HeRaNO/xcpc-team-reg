@@ -20,9 +20,8 @@ func GetIDSchool(ctx context.Context, c *app.RequestContext) {
 }
 
 func getUID(c *app.RequestContext) (int64, berrors.Berror) {
-	value, _ := c.Get(internal.UserIDKey)
-	uid, ok := value.(int64)
-	if !ok {
+	uid := c.GetInt64(internal.UserIDKey)
+	if uid <= 0 {
 		return 0, errInvalidCookies
 	}
 	return uid, nil

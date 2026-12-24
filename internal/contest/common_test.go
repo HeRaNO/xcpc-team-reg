@@ -15,7 +15,9 @@ func testContest() *config.ContestConfig {
 }
 
 func TestRegistrationBoundaries(t *testing.T) {
-	Init(testContest())
+	if err := Init(testContest()); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Date(2026, 1, 1, 11, 0, 0, 0, time.Local)
 	end := start.Add(time.Hour)
 	for _, tc := range []struct {
@@ -36,13 +38,15 @@ func TestRegistrationBoundaries(t *testing.T) {
 }
 
 func TestStudentNumber(t *testing.T) {
-	Init(testContest())
+	if err := Init(testContest()); err != nil {
+		t.Fatal(err)
+	}
 	for input, want := range map[string]bool{
 		"000000000001": true, "0000000000001": true, "12345678901": false,
 		"12345678901234": false, "": false, "12345678901 ": false, "１２３４５６７８９０１２": false,
 		"12345678901a": false, "123456789012\n": false,
 	} {
-		if IsValidStuID(&input) != want {
+		if IsValidStuID(input) != want {
 			t.Errorf("unexpected validity for %q", input)
 		}
 	}
@@ -50,22 +54,25 @@ func TestStudentNumber(t *testing.T) {
 
 func TestConfiguredLists(t *testing.T) {
 	conf := testContest()
-	Init(conf)
+	if err := Init(conf); err != nil {
+		t.Fatal(err)
+	}
 	for id, want := range map[int]bool{-1: false, 0: false, 1: true, 2: true, 3: false} {
 		if IsValidSchool(id) != want {
 			t.Errorf("unexpected school validity for %d", id)
 		}
 	}
 	for size, want := range map[string]bool{"": false, "S": true, "s": false, "M ": false, "3XL": true, "L": false} {
-		if IsValidTshirtSize(&size) != want {
+		if IsValidTshirtSize(size) != want {
 			t.Errorf("unexpected size validity for %q", size)
 		}
 	}
 	conf.SchoolName = []string{"新"}
 	conf.ValidTshirtSize = []string{"L"}
-	Init(conf)
-	old := "S"
-	if IsValidSchool(2) || GetIDSchoolMap()[1] != "新" || IsValidTshirtSize(&old) {
+	if err := Init(conf); err != nil {
+		t.Fatal(err)
+	}
+	if IsValidSchool(2) || GetIDSchoolMap()[1] != "新" || IsValidTshirtSize("S") {
 		t.Error("stale contest data after reinitialization")
 	}
 }

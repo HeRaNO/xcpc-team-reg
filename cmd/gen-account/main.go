@@ -4,7 +4,7 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal"
+	"github.com/HeRaNO/xcpc-team-reg/internal/config"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
@@ -12,9 +12,15 @@ import (
 )
 
 func main() {
-	initConfigFile := flag.String("c", "./configs/conf.yaml", "the path of configure file")
+	path := flag.String("c", "./configs/conf.yaml", "path to the configuration file")
 	flag.Parse()
-	internal.InitConfig(initConfigFile)
+	conf, err := config.Load(*path)
+	if err != nil {
+		hlog.Fatal(err)
+	}
+	if err := rdb.Init(conf.RDB); err != nil {
+		hlog.Fatal(err)
+	}
 
 	teams, err := rdb.GetAllTeams()
 	if err != nil {
@@ -25,7 +31,7 @@ func main() {
 		account := fmt.Sprintf("team%03d", i+1)
 		teamPwd, err := utils.GenToken(contest.UserTokenLength)
 		if err != nil {
-			hlog.Fatalf("cannot gen password, err: %s", err.Msg())
+			hlog.Fatalf("cannot gen password, err: %s", err.Error())
 		}
 		if err := rdb.SetTeamAccPwdByID(team.TeamID, account, teamPwd); err != nil {
 			hlog.Fatalf("update failed, err: %s", err)

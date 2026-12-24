@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal"
+	"github.com/HeRaNO/xcpc-team-reg/internal/config"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	"github.com/HeRaNO/xcpc-team-reg/internal/email"
@@ -30,7 +30,7 @@ type notification struct {
 }
 
 func main() {
-	initConfigFile := flag.String("c", "./configs/conf.yaml", "the path of configure file")
+	path := flag.String("c", "./configs/conf.yaml", "path to the configuration file")
 	subject := flag.String("s", "【通知】校赛初赛相关信息", "the subject of account email")
 	var retryIDs map[int64]bool
 	flag.Func("retry-ids", "send only to these comma-separated user IDs from a failed batch", func(value string) error {
@@ -45,13 +45,26 @@ func main() {
 	if flag.NArg() != 0 {
 		hlog.Fatal("unexpected positional arguments")
 	}
-	internal.InitConfig(initConfigFile)
+	conf, err := config.Load(*path)
+	if err != nil {
+		hlog.Fatal(err)
+	}
+	if err := contest.Init(conf.Contest); err != nil {
+		hlog.Fatal(err)
+	}
+	if err := rdb.Init(conf.RDB); err != nil {
+		hlog.Fatal(err)
+	}
 
 	tmpl, err := template.ParseFiles("./configs/email-account.tmpl")
 	if err != nil {
 		hlog.Fatalf("cannot parse email template file, err: %s", err.Error())
 	}
 
+	sender, err := email.NewSender(conf.Email, tmpl)
+	if err != nil {
+		hlog.Fatal(err)
+	}
 	users, err := rdb.GetAllUsersInTeam()
 	if err != nil {
 		hlog.Fatalf("cannot get all users, err: %s", err.Error())
@@ -65,7 +78,7 @@ func main() {
 	if err != nil {
 		hlog.Fatalf("no email sent: %s", err)
 	}
-	failedIDs := sendNotifications(batch, tmpl, contest.ContestInfo().Name, *subject)
+	failedIDs := sendNotifications(batch, sender, contest.ContestInfo().Name, *subject)
 	hlog.Infof("send email finished. total: %d, succeeded: %d, failed: %d, failed id: %v",
 		len(batch), len(batch)-len(failedIDs), len(failedIDs), failedIDs)
 	if len(failedIDs) != 0 {
@@ -119,7 +132,7 @@ func prepareNotifications(users []model.User, teams []model.Team, retryIDs map[i
 	return batch, nil
 }
 
-func sendNotifications(batch []notification, tmpl *template.Template, contestName, subject string) []int64 {
+func sendNotifications(batch []notification, sender *email.Sender, contestName, subject string) []int64 {
 	ctx := context.Background()
 	limiter := rate.NewLimiter(rate.Limit(maxEmailPerSecond), 1)
 	jobs := make(chan notification)
@@ -131,7 +144,12 @@ func sendNotifications(batch []notification, tmpl *template.Template, contestNam
 				user, team := job.user, job.team
 				err := limiter.Wait(ctx)
 				if err == nil {
-					err = email.SendTeamAccountEmail(tmpl, &user.Name, &contestName, &team.TeamAccount, &team.TeamPassword, &user.Email, &subject)
+					err = sender.SendAccount(ctx, user.Email, subject, email.Account{
+						Name:         user.Name,
+						ContestName:  contestName,
+						TeamAccount:  team.TeamAccount,
+						TeamPassword: team.TeamPassword,
+					})
 				}
 				if err != nil {
 					hlog.Errorf("send email error, user_id: %d, err: %s", user.UserID, err)

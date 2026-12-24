@@ -1,4 +1,4 @@
-package handlers
+package account
 
 import (
 	"net/mail"
@@ -7,15 +7,27 @@ import (
 
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
 	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
-	"github.com/HeRaNO/xcpc-team-reg/internal/email"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 )
 
-func validateUserName(name string) berrors.Berror {
-	if name == "" {
+const studentEmailSuffix = "@std.uestc.edu.cn"
+
+// Registration supplies all fields. A profile edit may omit any of them.
+func normalizeProfile(name *string, school *int, size *string) berrors.Berror {
+	if size != nil && !contest.IsValidTshirtSize(*size) {
+		return errInvalidTshirtSize
+	}
+	if school != nil && !contest.IsValidSchool(*school) {
+		return errInvalidSchoolID
+	}
+	if name == nil {
+		return nil
+	}
+	*name = strings.TrimSpace(*name)
+	if *name == "" {
 		return errEmptyName
 	}
-	if utf8.RuneCountInString(name) > model.MaxUserNameLength {
+	if utf8.RuneCountInString(*name) > model.MaxUserNameLength {
 		return errNameTooLong
 	}
 	return nil
@@ -23,10 +35,10 @@ func validateUserName(name string) berrors.Berror {
 
 func resolveEmail(stuID, address *string) (string, berrors.Berror) {
 	if stuID != nil {
-		if !contest.IsValidStuID(stuID) {
+		if !contest.IsValidStuID(*stuID) {
 			return "", errInvalidStuID
 		}
-		return email.MakeStuEmail(stuID), nil
+		return *stuID + studentEmailSuffix, nil
 	}
 	if address == nil {
 		return "", errNoMethod

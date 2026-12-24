@@ -2,9 +2,8 @@ package handlers
 
 import (
 	"context"
-	"strings"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
+	"github.com/HeRaNO/xcpc-team-reg/internal/account"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -30,20 +29,5 @@ func ModifyUserInfo(ctx context.Context, c *app.RequestContext) {
 	if !bindRequest(c, &req) {
 		return
 	}
-	if req.Tshirt != nil && !contest.IsValidTshirtSize(req.Tshirt) {
-		fail(c, errInvalidTshirtSiz)
-		return
-	}
-	if req.School != nil && !contest.IsValidSchool(*req.School) {
-		fail(c, errInvalidSchoolID)
-		return
-	}
-	if req.Name != nil {
-		*req.Name = strings.TrimSpace(*req.Name)
-		if err := validateUserName(*req.Name); err != nil {
-			fail(c, err)
-			return
-		}
-	}
-	respond(c, "ok", rdb.ModifyUserInfoByID(ctx, uid, &req))
+	respond(c, "ok", account.UpdateProfile(ctx, uid, &req))
 }

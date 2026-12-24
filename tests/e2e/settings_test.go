@@ -37,11 +37,11 @@ func (s *suite) settings() {
 	conf := configuration(openStart, openEnd)
 	for i, tc := range []struct{ label, from, to, err string }{
 		{"损坏的 YAML", conf, "invalid: [", "load yaml file failed"},
-		{"缺少 RDB 配置", "RDB:", "unused:", "RDB config failed"},
-		{"缺少 Redis 配置", "Redis:", "unused:", "Redis config failed"},
-		{"缺少 Email 配置", "Email:", "unused:", "Email config failed"},
-		{"缺少 Contest 配置", "Contest:", "unused:", "Contest config failed"},
-		{"缺少 Server 配置", "Server:", "unused:", "Srv config failed"},
+		{"缺少 RDB 配置", "RDB:", "unused:", "missing RDB configuration"},
+		{"缺少 Redis 配置", "Redis:", "unused:", "missing Redis configuration"},
+		{"缺少 Email 配置", "Email:", "unused:", "missing Email configuration"},
+		{"缺少 Contest 配置", "Contest:", "unused:", "missing Contest configuration"},
+		{"缺少 Server 配置", "Server:", "unused:", "missing Server configuration"},
 		{"开始时间格式错误", openStart, "bad", "cannot parse start time"},
 		{"结束时间格式错误", openEnd, "2099-02-30 00:00:00", "cannot parse end time"},
 		{"开始等于结束", openStart, openEnd, "not before contest end time"},
@@ -51,7 +51,7 @@ func (s *suite) settings() {
 		{"SMTP 端口过大", "2525", "65536", "create email client failed"},
 	} {
 		s.writeConfig(strings.Replace(conf, tc.from, tc.to, 1))
-		code, log := s.command(exp, "-f", "csv")
+		code, log := s.command("xcpc-team-reg")
 		s.yes(fmt.Sprintf("CFG%02d", i+1), "InitConfig", tc.label+"阻止启动并说明原因", code > 0 && strings.Contains(log, tc.err))
 	}
 	must(s.t, os.Remove("qa.yaml"))
@@ -59,7 +59,7 @@ func (s *suite) settings() {
 	s.yes("CFG14", "InitConfig", "配置路径不存在时非零退出", code > 0 && strings.Contains(log, "read config file failed"))
 	s.writeConfig(conf)
 	for i, tc := range []struct{ template, bin, err string }{
-		{"verification", exp, "parse email template failed"},
+		{"verification", "xcpc-team-reg", "parse email template failed"},
 		{"account", notify, "cannot parse email template file"},
 	} {
 		path := "configs/email-" + tc.template + ".tmpl"

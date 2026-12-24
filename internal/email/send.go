@@ -1,127 +1,74 @@
 package email
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"html/template"
+	"strings"
 	"time"
-	"uuid"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
-	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
-	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
-	"github.com/HeRaNO/xcpc-team-reg/internal/dal/redis"
-	"github.com/HeRaNO/xcpc-team-reg/internal/utils"
 	"github.com/wneessen/go-mail"
 )
 
-func makeTokenEmail(tmpl *template.Template, token, method *string) ([]byte, error) {
-	content := new(bytes.Buffer)
-	err := tmpl.Execute(content, struct {
+type Account struct {
+	Name         string
+	ContestName  string
+	TeamAccount  string
+	TeamPassword string
+}
+
+func (s *Sender) render(data any) (string, error) {
+	var content strings.Builder
+	if err := s.tmpl.Execute(&content, data); err != nil {
+		return "", err
+	}
+	return content.String(), nil
+}
+
+func (s *Sender) RenderVerification(action, token string) (string, error) {
+	return s.render(struct {
 		Action string
 		Time   string
 		Token  string
 		Sign   string
 	}{
-		Action: emailActionMap[*method],
-		Time:   time.Now().Format("2006-01-02 15:04:05"),
-		Token:  *token,
-		Sign:   emailSign,
+		Action: action,
+		Time:   time.Now().Format(time.DateTime),
+		Token:  token,
+		Sign:   s.sign,
 	})
-	if err != nil {
-		return nil, err
-	}
-	return content.Bytes(), nil
 }
 
-func makeTeamAccountEmail(tmpl *template.Template, name, contestName, account, password *string) ([]byte, error) {
-	content := new(bytes.Buffer)
-	err := tmpl.Execute(content, struct {
-		Name         string
-		ContestName  string
-		TeamAccount  string
-		TeamPassword string
-		Sign         string
-	}{
-		Name:         *name,
-		ContestName:  *contestName,
-		TeamAccount:  *account,
-		TeamPassword: *password,
-		Sign:         emailSign,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return content.Bytes(), nil
+func (s *Sender) renderAccount(account Account) (string, error) {
+	return s.render(struct {
+		Account
+		Sign string
+	}{account, s.sign})
 }
 
-func sendEmail(emailRecv, subject *string, content []byte) error {
+func (s *Sender) SendAccount(ctx context.Context, to, subject string, account Account) error {
+	body, err := s.renderAccount(account)
+	if err != nil {
+		return err
+	}
+	return s.Send(ctx, to, subject, body)
+}
+
+func (s *Sender) Send(ctx context.Context, to, subject, body string) error {
 	message := mail.NewMsg()
-	if err := message.From(emailFrom); err != nil {
+	if err := message.From(s.from); err != nil {
 		return err
 	}
-	if err := message.To(*emailRecv); err != nil {
+	if err := message.To(to); err != nil {
 		return err
 	}
-	message.Subject(*subject)
-	message.SetBodyString(mail.TypeTextHTML, string(content))
-
-	return client.DialAndSend(message)
+	message.Subject(subject)
+	message.SetBodyString(mail.TypeTextHTML, body)
+	return s.client.DialAndSendWithContext(ctx, message)
 }
 
-func SendEmailWithToken(ctx context.Context, email, emailType *string) berrors.Berror {
-	if _, ok := emailActionMap[*emailType]; !ok {
-		return errInvalidType
-	}
-	uid, err := rdb.GetUserIDByEmail(ctx, *email)
-	if err != nil {
-		return err
-	}
-	if *emailType == "register" {
-		if uid != 0 {
-			return errAlreadyRegistered
-		}
-	} else {
-		if uid == 0 {
-			return errNoRegisterRecord
-		}
-	}
-
-	token, err := utils.GenToken(contest.UserTokenLength)
-	if err != nil {
-		return err
-	}
-	content, erro := makeTokenEmail(emailTemplate, &token, emailType)
-	if erro != nil {
-		return berrors.New(berrors.ErrInternal, erro.Error())
-	}
-
-	id := uuid.New().String()
-	if err := redis.ReserveEmailRequest(ctx, *email, id, token, *emailType, emailSendGapTime, emailTokenExpireTime); err != nil {
-		return err
-	}
-	subject := emailSubjectMap[*emailType]
-	if err := sendEmail(email, &subject, content); err != nil {
-		// Keep the cooldown if delivery is uncertain or only RSET/QUIT failed.
-		var smtpErr *mail.SendError
-		if errors.As(err, &smtpErr) && smtpErr.Reason != mail.ErrSMTPReset &&
-			smtpErr.ErrorCode() >= 400 && smtpErr.ErrorCode() < 600 {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			if cacheErr := redis.CancelEmailRequest(cleanup, *email, id); cacheErr != nil {
-				return cacheErr
-			}
-		}
-		return berrors.New(berrors.ErrInternal, err.Error())
-	}
-	return nil
-}
-
-func SendTeamAccountEmail(tmpl *template.Template, name, contestName, account, password, usrEmail, subject *string) error {
-	content, err := makeTeamAccountEmail(tmpl, name, contestName, account, password)
-	if err != nil {
-		return err
-	}
-	return sendEmail(usrEmail, subject, content)
+// Rejected excludes transport errors and failures after SMTP accepted DATA.
+func Rejected(err error) bool {
+	smtpErr, ok := errors.AsType[*mail.SendError](err)
+	return ok && smtpErr.Reason != mail.ErrSMTPReset &&
+		smtpErr.ErrorCode() >= 400 && smtpErr.ErrorCode() < 600
 }

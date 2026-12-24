@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeRaNO/xcpc-team-reg/internal"
+	"github.com/HeRaNO/xcpc-team-reg/internal/account"
 	"github.com/HeRaNO/xcpc-team-reg/internal/berrors"
+	"github.com/HeRaNO/xcpc-team-reg/internal/config"
 	"github.com/HeRaNO/xcpc-team-reg/internal/dal/rdb"
 	cache "github.com/HeRaNO/xcpc-team-reg/internal/dal/redis"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
@@ -17,16 +18,18 @@ import (
 
 // These helpers also exercise exported DAL operations not called by a route.
 func (s *suite) storage() {
-	path := "qa.yaml"
-	internal.InitConfig(&path)
+	conf, loadErr := config.Load("qa.yaml")
+	must(s.t, loadErr)
+	must(s.t, rdb.Init(conf.RDB))
+	must(s.t, cache.Init(conf.Redis))
 	ctx := s.t.Context()
 	addr := "dal@example.invalid"
 	rec := &model.Auth{UserID: 90001, Email: addr, Pwd: "test-only"}
-	s.yes("DAL01", "AddAuthInfo", "新增认证记录并同步缓存", rdb.AddAuthInfo(ctx, rec) == nil && s.key("UID:"+addr) == "90001")
-	err := rdb.AddAuthInfo(ctx, rec)
+	s.yes("DAL01", "AddAuthInfo", "新增认证记录并同步缓存", account.AddAuthInfo(ctx, rec) == nil && s.key("UID:"+addr) == "90001")
+	err := account.AddAuthInfo(ctx, rec)
 	s.yes("DAL02", "AddAuthInfo", "重复写入返回业务错误", err != nil && err.Code() == "1002")
 	s.yes("DAL03", "DelEmailUserID", "删除临时 UID 映射", cache.DelEmailUserID(ctx, addr) == nil && s.key("UID:"+addr) == "")
-	err = rdb.CreateNewUser(ctx, &rdb.UserRegInfo{Name: "回滚测试", Email: addr, Tshirt: "L", School: 1})
+	err = account.CreateNewUser(ctx, &model.User{Name: "回滚测试", Email: addr, Tshirt: "L", School: 1}, "test-only")
 	s.yes("DAL04", "CreateNewUser", "认证表唯一冲突时用户表回滚且不回填 UID", err != nil && err.Code() == "1002" && s.scalar("select count(*)::text from t_user where email=$1", addr) == "0" && s.key("UID:"+addr) == "")
 	s.sql("delete from t_auth where user_id=90001")
 	var tid int64
@@ -36,23 +39,23 @@ func (s *suite) storage() {
 	_, err = rdb.GetUserInfosByTeamID(ctx, 999999)
 	s.yes("DAL06", "GetUserInfosByTeamID", "没有成员时返回错误", err != nil)
 	_, err = rdb.GetTeamInfoByTeamID(ctx, 999999)
-	s.yes("DAL07", "GetTeamInfoByTeamID", "不存在的队伍", err != nil && err.Msg() == "no team record")
+	s.yes("DAL07", "GetTeamInfoByTeamID", "不存在的队伍", err != nil && err.Error() == "no team record")
 	_, err = rdb.GetUserInfoByID(ctx, 999999)
-	s.yes("DAL08", "GetUserInfoByID", "不存在的选手", err != nil && err.Msg() == "no user record")
+	s.yes("DAL08", "GetUserInfoByID", "不存在的选手", err != nil && err.Error() == "no user record")
 	_, err = rdb.GetAuthInfo(ctx, 999999)
 	s.yes("DAL09", "GetAuthInfo", "缺少认证记录时返回错误", err != nil)
 	name, org := "测试队", "学院"
 	_, _, err = rdb.CreateNewTeam(ctx, 999999, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
-	s.yes("DAL10", "CreateNewTeam", "未找到建队者时回滚", err != nil && err.Msg() == "no user record")
+	s.yes("DAL10", "CreateNewTeam", "未找到建队者时回滚", err != nil && err.Error() == "no user record")
 	err = rdb.UserJoinTeam(ctx, 999999, tid)
-	s.yes("DAL11", "UserJoinTeam", "未找到入队者时回滚", err != nil && err.Msg() == "no user record")
+	s.yes("DAL11", "UserJoinTeam", "未找到入队者时回滚", err != nil && err.Error() == "no user record")
 	err = rdb.UserQuitTeam(ctx, 999999)
-	s.yes("DAL12", "UserQuitTeam", "未找到退队者时回滚", err != nil && err.Msg() == "no user record")
+	s.yes("DAL12", "UserQuitTeam", "未找到退队者时回滚", err != nil && err.Error() == "no user record")
 	var free, member int64
 	must(s.t, s.db.QueryRow(ctx, "select user_id from t_user where email='unassigned@example.invalid'").Scan(&free))
 	must(s.t, s.db.QueryRow(ctx, "select user_id from t_user where email=$1", mailA).Scan(&member))
 	err = rdb.UserJoinTeam(ctx, free, 999999)
-	s.yes("DAL13", "UserJoinTeam", "目标队消失时返回未找到", err != nil && err.Msg() == "no team record")
+	s.yes("DAL13", "UserJoinTeam", "目标队消失时返回未找到", err != nil && err.Error() == "no team record")
 	err = rdb.UserJoinTeam(ctx, member, tid)
 	s.yes("DAL14", "UserJoinTeam", "事务内拒绝重复入队", err != nil && err.Code() == "1002")
 	_, _, err = rdb.CreateNewTeam(ctx, member, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
@@ -63,7 +66,7 @@ func (s *suite) storage() {
 	s.sql("update t_team set member_cnt=3 where team_id=$1", tid)
 	s.sql("update t_user set belong_team=999999 where user_id=$1", free)
 	err = rdb.UserQuitTeam(ctx, free)
-	s.yes("DAL17", "UserQuitTeam", "失去队伍记录时返回错误", err != nil && err.Msg() == "no team record")
+	s.yes("DAL17", "UserQuitTeam", "失去队伍记录时返回错误", err != nil && err.Error() == "no team record")
 	s.sql("update t_user set belong_team=0 where user_id=$1", free)
 	s.consistency("DAL18", "PostgreSQL", "数据层异常测试后")
 	cancelled, cancel := context.WithCancel(ctx)
@@ -73,7 +76,7 @@ func (s *suite) storage() {
 	_, _, createErr := rdb.CreateNewTeam(cancelled, free, &model.TeamInfoModifyReq{TeamName: &name, TeamAffiliation: &org})
 	joinErr := rdb.UserJoinTeam(cancelled, free, tid)
 	_, getTeamErr := rdb.GetTeamInfoByTeamID(cancelled, tid)
-	_, lookupErr := rdb.GetUserIDByEmail(cancelled, addr)
+	_, lookupErr := account.GetUserIDByEmail(cancelled, addr)
 	_, authErr := rdb.GetAuthInfo(cancelled, member)
 	_, inviteErr := rdb.GetTeamInviteTokenByTeamID(cancelled, tid)
 	for i, tc := range []struct {
@@ -87,9 +90,9 @@ func (s *suite) storage() {
 		{"GetUserIDByEmail", lookupErr},
 		{"GetAuthInfo", authErr},
 		{"GetTeamInviteTokenByTeamID", inviteErr},
-		{"ResetUserPwd", rdb.ResetUserPwd(cancelled, free, &name)},
+		{"ResetUserPwd", rdb.ResetUserPwd(cancelled, free, name)},
 		{"ModifyTeamInfoByTeamID", rdb.ModifyTeamInfoByTeamID(cancelled, tid, &model.TeamInfoModifyReq{TeamName: &name})},
-		{"AddAuthInfo", rdb.AddAuthInfo(cancelled, rec)},
+		{"AddAuthInfo", account.AddAuthInfo(cancelled, rec)},
 	} {
 		s.yes(fmt.Sprintf("CANCEL%02d", i+1), tc.target, "调用方取消后返回错误", tc.err != nil && tc.err.Code() == "1000")
 	}
@@ -104,7 +107,7 @@ func (s *suite) cacheErrors() {
 	ctx := s.t.Context()
 	addr := "cancel@example.invalid"
 	err := cache.ConsumeEmailToken(ctx, addr, "one", "register")
-	s.yes("CACHE01", "ConsumeEmailToken", "无验证码记录视为未申请", err != nil && err.Msg() == "invalid action")
+	s.yes("CACHE01", "ConsumeEmailToken", "无验证码记录视为未申请", err != nil && err.Error() == "invalid action")
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	s.yes("CACHE06", "ReserveEmailRequest", "同一邮箱只有首个申请成功且验证码未被覆盖",
@@ -117,9 +120,9 @@ func (s *suite) cacheErrors() {
 			cache.CancelEmailRequest(ctx, addr, "first") == nil && s.key("EMAILREQ:"+addr) == "second" &&
 			s.key("EMAILTOKEN:"+addr) == "two" && s.key("EMAILACTION:"+addr) == "reset", "B03")
 	err = cache.ConsumeEmailToken(ctx, addr, "two", "register")
-	s.yes("CACHE02", "ConsumeEmailToken", "错误动作不会消费验证码", err != nil && err.Msg() == "invalid action")
+	s.yes("CACHE02", "ConsumeEmailToken", "错误动作不会消费验证码", err != nil && err.Error() == "invalid action")
 	err = cache.ConsumeEmailToken(ctx, addr, "one", "reset")
-	s.yes("CACHE03", "ConsumeEmailToken", "旧验证码不能消费新申请", err != nil && err.Msg() == "invalid token")
+	s.yes("CACHE03", "ConsumeEmailToken", "旧验证码不能消费新申请", err != nil && err.Error() == "invalid token")
 	err = cache.ConsumeEmailToken(cancelled, addr, "two", "reset")
 	s.yes("CACHE08", "ConsumeEmailToken", "取消消费操作时报告缓存错误", err != nil && err.Code() == "1000")
 	s.yes("CACHE09", "ConsumeEmailToken", "失败和取消均保留原验证码与动作",

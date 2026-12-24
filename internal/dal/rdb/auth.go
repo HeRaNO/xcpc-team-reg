@@ -14,11 +14,7 @@ func AddAuthInfo(ctx context.Context, info *model.Auth) berrors.Berror {
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return errDuplicatedUser
 	}
-	if err != nil {
-		return databaseError("create auth record", err)
-	}
-	cacheUserID(ctx, info.UserID, info.Email)
-	return nil
+	return databaseError("create auth record", err)
 }
 
 func GetAuthInfo(ctx context.Context, uid int64) (*model.Auth, berrors.Berror) {
@@ -30,7 +26,7 @@ func GetAuthInfo(ctx context.Context, uid int64) (*model.Auth, berrors.Berror) {
 	return &auth, nil
 }
 
-func ResetUserPwd(ctx context.Context, uid int64, pwdToken *string) berrors.Berror {
-	err := db.WithContext(ctx).Table(tableAuthInfo).Where("user_id = ?", uid).Update("pwd", *pwdToken).Error
+func ResetUserPwd(ctx context.Context, uid int64, passwordHash string) berrors.Berror {
+	err := db.WithContext(ctx).Table(tableAuthInfo).Where("user_id = ?", uid).Update("pwd", passwordHash).Error
 	return databaseError("reset password", err)
 }

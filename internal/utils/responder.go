@@ -7,7 +7,7 @@ type R map[string]any
 func ErrorResp(err berrors.Berror) R {
 	return R{
 		"code": err.Code(),
-		"msg":  err.Msg(),
+		"msg":  err.Error(),
 	}
 }
 

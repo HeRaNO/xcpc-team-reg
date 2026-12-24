@@ -1,4 +1,4 @@
-package handlers
+package account
 
 import (
 	"strings"

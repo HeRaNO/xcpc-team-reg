@@ -6,4 +6,4 @@ const (
 	UserTokenLength = 8
 )
 
-var ValidStuIDLength = [...]int{12, 13}
+var validStuIDLengths = []int{12, 13}
