@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QA_NATIVE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.27
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16
+      - name: Build and vet
+        run: |
+          go mod tidy -diff
+          go build ./cmd/...
+          go vet -tags=e2e ./...
+      - name: Unit tests with race detection
+        run: go test -race -count=1 ./...
+      - name: Install Redis if missing
+        run: |
+          if ! command -v redis-server || ! command -v redis-cli; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends redis-server
+          fi
+      - name: Run the full suite with loopback-only SMTP
+        run: bash tests/e2e/run.sh builds/qa
+      - name: Check account and SMTP workflows for data races
+        run: |
+          QA_SUITE=accounts QA_RACE=1 bash tests/e2e/run.sh builds/qa-accounts
+          QA_SUITE=smtp QA_RACE=1 bash tests/e2e/run.sh builds/qa-smtp
+      - name: Summarize integration checks
+        if: always() && hashFiles('builds/qa/checks.json') != ''
+        run: |
+          python3 tests/e2e/report.py builds/qa
+          cat builds/qa/TEST_CASES.md >> "$GITHUB_STEP_SUMMARY"
