@@ -95,6 +95,8 @@ func (s *suite) exports() {
 		good = good && org["country"] == "CHN" && org["name"] == org["formal_name"]
 	}
 	s.yes("EXP06", exp, "按组织去重，校内统一为 UESTC，外校保留原名，国家 CHN", good && orgNames["org_1"] == "UESTC" && orgNames["org_2"] == "联合")
+	s.yes("EXP14", exp, "组织数组按首次出现的队伍顺序输出且与编号顺序一致",
+		len(orgs) == 2 && orgs[0]["id"] == "org_1" && orgs[1]["id"] == "org_2")
 	s.yes("EXP07", exp, "队伍和账号均为 4 条", len(teams) == 4 && len(accounts) == 4)
 	names := []string{"新生队", "校内队", "三人队🐼", "混编队"}
 	groups := []string{"freshmen", "participants", "observers", "observers"}
@@ -149,10 +151,25 @@ func (s *suite) notifications() {
 		good = good && err == nil && m.subject == "测试通知" && strings.Contains(m.body, html.EscapeString(name)) && strings.Contains(m.body, regName) && strings.Contains(m.body, account) && strings.Contains(m.body, pass) && strings.Contains(m.body, "测试组")
 	}
 	s.yes("ACC05", notify, "每人恰好一次，收件人、称呼、赛事名、签名、账号、密码逐一匹配", good && len(seen) == 9)
+	// Rate limiting precedes each dial. TLS and DATA processing can finish
+	// out of order, so compare the earliest and latest accepted connections.
+	var starts time.Duration
 	if len(messages) > 1 {
-		span := messages[len(messages)-1].at.Sub(messages[0].at)
-		s.yes("ACC06", notify, "本地 9 封首尾间隔不少于 450ms（15 封/秒，允许调度误差）", span >= 450*time.Millisecond)
+		first, last := messages[0].connected, messages[0].connected
+		for _, m := range messages[1:] {
+			if m.connected.Before(first) {
+				first = m.connected
+			}
+			if m.connected.After(last) {
+				last = m.connected
+			}
+		}
+		starts = last.Sub(first)
+		completions := messages[len(messages)-1].received.Sub(messages[0].received)
+		s.t.Logf("ACC06 模拟 SMTP 首尾连接间隔 %s，首尾收件间隔 %s", starts, completions)
 	}
+	s.yes("ACC06", notify, "9 封模拟邮件首尾连接间隔不少于 450ms（15 封/秒，允许调度误差）",
+		len(messages) == 9 && starts >= 450*time.Millisecond)
 }
 
 func (s *suite) deliveryFailures() {
@@ -224,4 +241,9 @@ func (s *suite) exportErrors(a *browser) {
 	code, log = s.command(exp, "-f", "json")
 	s.yes("EXP12", exp, "目标文件无法写入时非零退出并报告路径", code != 0 && strings.Contains(log, "teams.json"))
 	must(s.t, os.Remove("teams.json"))
+	must(s.t, os.Remove("team_export.xlsx"))
+	must(s.t, os.Mkdir("team_export.xlsx", 0o700))
+	code, log = s.command(exp)
+	s.yes("XLSX05", exp, "审核表写入失败时命令以非零状态结束并报告路径", code > 0 && strings.Contains(log, "team_export.xlsx"))
+	must(s.t, os.Remove("team_export.xlsx"))
 }

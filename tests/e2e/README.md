@@ -23,7 +23,7 @@ QA_RACE=1 bash tests/e2e/run.sh builds/qa-race
 python3 tests/e2e/report.py builds/qa-race
 ```
 
-仅验证 B08、B09、B11 时，可在隔离环境中直接准备 4 队 9 人的已截止名单，跳过 HTTP 服务及其他模块。以下命令会运行账号流程的 31 项检查并生成逐项记录。
+仅验证 B08、B09、B11 时，可在隔离环境中直接准备 4 队 9 人的已截止名单，跳过 HTTP 服务及其他模块。以下命令会运行账号流程的 35 项检查并生成逐项记录。
 
 ```sh
 QA_SUITE=accounts QA_RACE=1 bash tests/e2e/run.sh builds/qa-accounts-race
@@ -44,7 +44,20 @@ python3 tests/e2e/report.py builds/qa-smtp-race
 - 脚本按原项目 SQL 建表。它会在该空库中改名测试表、加临时约束、模拟数据不一致，并在临时 Redis 中提前到期测试键。结束时停止临时实例并清理工作目录。Docker 模式还会按本次创建的容器 ID 清理容器和匿名卷。请保留脚本的网络和数据库隔离措施。
 - `checks.json` 是逐项期望与实测。矩阵中的编号是断言编号，同一流程的步骤共用测试数据。复现单个编号时应运行完整脚本，再按编号检索。只过滤 Go 子测试会丢失前置检查。
 - `run.log` 收录测试输出，`environment.txt` 记录版本，`profile.cov` 和 `coverage.txt` 是多个程序合并后的语句覆盖率。单独显示的 `coverage: … in ./internal/...` 仅指测试进程。可运行 `go tool cover -html=builds/qa/profile.cov -o builds/qa/coverage.html` 查看未覆盖代码。
-- `QA_RACE=1` 为测试驱动及四个应用程序开启 Go 竞态检测，相关栈和异常退出会写入日志。重复投递属于业务并发问题，须另查 MAIL22 和 MAIL23。
+- `QA_RACE=1` 为测试驱动及四个应用程序开启 Go 竞态检测，相关栈和异常退出会写入日志。重复投递属于业务并发问题，须另查 MAIL22 和 MAIL23。ACC06 以模拟 SMTP 接受连接的时间检查发送速率，日志同时记录收件完成的间隔。
+
+## 并发与依赖检查
+
+全量测试中的 `CON01` 至 `CON15` 和 `QUIT08` 覆盖抢占最后一个名额、同一人同时建队和入队、并发退出及解散时入队。`TX01` 至 `TX10` 在临时数据库中模拟写入失败，核对回滚后的用户归属与队伍人数。`CACHE13` 和 `CACHE14` 检查同一验证码只有一次消费成功，动作和验证码同时删除，冷却时间保留。
+
+`CFG17` 至 `CFG20` 临时移走验证码模板，并为每个命令生成仅含所需配置的 YAML。以下依赖均由隔离环境提供。
+
+| 程序 | 配置段 | 邮件模板 |
+|---|---|---|
+| `gen-account` | RDB | 无 |
+| `export` | RDB、Contest | 无 |
+| `send-account-email` | RDB、Contest、Email | `email-account.tmpl` |
+| `xcpc-team-reg` | RDB、Contest、Email、Redis、Server | `email-verification.tmpl` |
 
 ## 代码与用例
 

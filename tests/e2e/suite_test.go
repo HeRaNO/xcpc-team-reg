@@ -331,6 +331,7 @@ func TestRegistrationSystem(t *testing.T) {
 	case "accounts":
 		s.seedReviewedTeams()
 		s.accountWorkflow()
+		s.notifications()
 		s.deliveryFailures()
 	case "smtp":
 		s.sql(`insert into t_team (team_id, team_name, member_cnt, team_account, team_password)

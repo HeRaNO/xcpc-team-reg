@@ -24,7 +24,7 @@ import (
 type message struct {
 	to, subject, body, from string
 	port                    int
-	at                      time.Time
+	connected, received     time.Time
 }
 type mailbox struct {
 	sync.Mutex
@@ -56,13 +56,13 @@ func (b *mailbox) listen(t *testing.T, port int, mode smtpMode) net.Listener {
 			if err != nil {
 				return
 			}
-			go b.accept(conn, config, port, mode)
+			go b.accept(conn, config, port, mode, time.Now())
 		}
 	}()
 	return l
 }
 
-func (b *mailbox) accept(conn net.Conn, config *tls.Config, port int, mode smtpMode) {
+func (b *mailbox) accept(conn net.Conn, config *tls.Config, port int, mode smtpMode, connected time.Time) {
 	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(12 * time.Second)); err != nil {
 		return
@@ -154,7 +154,10 @@ func (b *mailbox) accept(conn net.Conn, config *tls.Config, port int, mode smtpM
 				return
 			}
 			b.Lock()
-			b.messages = append(b.messages, message{to, subject, string(data), m.Header.Get("From"), port, time.Now()})
+			b.messages = append(b.messages, message{
+				to: to, subject: subject, body: string(data), from: m.Header.Get("From"),
+				port: port, connected: connected, received: time.Now(),
+			})
 			drop := b.dropNextReply
 			b.dropNextReply = false
 			b.Unlock()
