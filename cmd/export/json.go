@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/HeRaNO/xcpc-team-reg/internal/contest"
 	"github.com/HeRaNO/xcpc-team-reg/pkg/model"
 	"github.com/bytedance/sonic"
 )
@@ -50,7 +51,11 @@ func convertToJSON(info []FullTeamInfo) error {
 	orgCnt := 1
 	orgMap := make(map[string]string, 0)
 
+	var validator contest.TeamAccountValidator
 	for _, team := range info {
+		if err := validator.Add(team.TeamID, team.TeamAccount, team.TeamPassword); err != nil {
+			return err
+		}
 		_, ok := orgMap[team.TeamAffiliation]
 		if !ok {
 			orgMap[team.TeamAffiliation] = fmt.Sprintf("org_%d", orgCnt)
